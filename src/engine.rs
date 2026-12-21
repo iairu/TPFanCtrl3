@@ -343,7 +343,7 @@ impl<H: Host> Engine<H> {
             match self.ec.as_mut().unwrap().set_fan(target, dual) {
                 Ok(()) => {
                     // Firmware resetting the register every cycle must not flood the log.
-                    if self.last_reg != Some(target) { self.log(format!("Fan → {} at {max} °C", curve::label(target))) }
+                    if self.last_reg != Some(target) { self.log(format!("Fan level {} at {max} °C", curve::label(target))) }
                     if self.cfg.beep && self.last_reg != Some(target) { self.host.beep(self.cfg.beep_freq, self.cfg.beep_ms) }
                     self.last_reg = Some(target);
                     self.write_failures = 0;

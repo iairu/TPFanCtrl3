@@ -6,6 +6,7 @@ mod config;
 mod curve;
 mod ec;
 mod engine;
+mod keys;
 
 #[cfg(windows)]
 mod app;

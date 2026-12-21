@@ -7,6 +7,7 @@ use crate::curve::{self, Point, from_rank, label, rank};
 use crate::engine::{HISTORY, Link, Snapshot};
 use crate::gfx::{Align::*, Canvas, R, r};
 use crate::icons::PROFILE_ICONS;
+use crate::keys::{self, Hotkey};
 use crate::sys;
 
 const BG: u32 = 0xFF0C0D0E;
@@ -35,11 +36,22 @@ pub enum A {
     None, Page(usize), Mode(i32), Profile(usize), NewProfile, EditProfile, ResetProfile, DeleteProfile, Manual(u8),
     Cell(usize, usize), Nudge(i32), AddPoint, RemovePoint, Chart, Handle(usize), Sensor(usize), Toggle(Toggle), Step(Step, i32),
     Units(bool), Layout(bool), Import, Folder, Driver, Min, Close, Template(usize), Icon(usize), Save, Cancel, Block,
+    Shortcuts, Shortcut(usize), ClearShortcut(usize), ResetShortcuts,
 }
 
 /// Work for the window layer, run after the UI borrow has ended.
 #[derive(Clone, PartialEq, Debug)]
-pub enum Cmd { Minimize, Close, Startup(bool), Layout(bool), OnTop(bool), Hotkeys, Import, Folder, Driver, OpenEdit(String), CloseEdit }
+pub enum Cmd { Minimize, Close, Startup(bool), Layout(bool), OnTop(bool), Hotkeys, ToggleWindow, Import, Folder, Driver, OpenEdit(String), CloseEdit }
+
+/// The shortcuts dialog.
+#[derive(Default)]
+pub struct Shortcuts {
+    /// Action waiting for a key press, and the modifiers held so far.
+    capture: Option<String>,
+    held: u8,
+    note: String,
+    first: usize, // first profile row shown
+}
 
 pub struct Modal {
     /// Index of the profile being edited, or `None` when creating one.
@@ -59,6 +71,9 @@ pub struct Ui {
     /// Config changed since the window layer last looked.
     pub dirty: bool,
     pub modal: Option<Modal>,
+    pub shortcuts: Option<Shortcuts>,
+    /// Actions whose shortcut Windows refused because another program has it.
+    pub refused: Vec<String>,
     pub edit_rect: R,
     page: usize,
     hits: Vec<(R, A)>,
@@ -80,7 +95,7 @@ pub fn fahrenheit(c: i32) -> i32 { (c as f32 * 1.8 + 32.0).round() as i32 }
 impl Ui {
     pub fn new(cfg: Config, basic: bool, demo: bool) -> Ui {
         Ui {
-            cfg, basic, demo, startup: None, cmds: vec![], dirty: false, modal: None, edit_rect: R::default(), page: 0,
+            cfg, basic, demo, startup: None, cmds: vec![], dirty: false, modal: None, shortcuts: None, refused: vec![], edit_rect: R::default(), page: 0,
             hits: vec![], hover: A::None, sel: (0, 0), typed: String::new(), drag: None, chart: R::default(), list: R::default(),
             scroll: 0.0, scroll_max: 0.0, confirm_delete: false,
         }
@@ -113,6 +128,7 @@ impl Ui {
         c.fill(r(0.0, 0.0, 46.0, 2.0), RED);
         c.fill(r(46.0, 0.0, whole.w - 46.0, 1.0), 0xFF3A3D42);
         if self.modal.is_some() { self.draw_modal(c, whole) }
+        if self.shortcuts.is_some() { self.draw_shortcuts(c, whole) }
         c.outline(whole, 0.1, EDGE);
     }
 
@@ -561,18 +577,21 @@ impl Ui {
         title(c, a.top(26.0), "SETTINGS");
         let toggles = [
             (Toggle::Startup, "Launch at startup"), (Toggle::Minimized, "Start minimised"), (Toggle::CloseToTray, "Close to tray"),
-            (Toggle::OnTop, "Always on top"), (Toggle::Hotkeys, "Global hotkeys (Ctrl+Shift+B/S/M, 1–9)"), (Toggle::Lid, "Firmware control while lid is closed"),
+            (Toggle::OnTop, "Always on top"), (Toggle::Hotkeys, "Global hotkeys"), (Toggle::Lid, "Firmware control while lid is closed"),
             (Toggle::DualFan, "Second fan"), (Toggle::ExtSensors, "Extended sensors (9–12)"), (Toggle::TrayFan, "Tray colour by fan speed"),
             (Toggle::Beep, "Beep on level change"), (Toggle::LogFile, "Event log to file"), (Toggle::LogCsv, "Readings to CSV"),
         ];
         let size = if wide { 13.0 } else { 11.5 };
         if wide { a.top(4.0); }
         for (t, name) in toggles {
-            // The narrow column has no room for the key list.
-            let name = if !wide && t == Toggle::Hotkeys { "Hotkeys Ctrl+Shift+B/S/M/1–9" } else if !wide && t == Toggle::Lid { "Firmware when lid is closed" } else { name };
+            let name = if !wide && t == Toggle::Lid { "Firmware when lid is closed" } else { name };
             let q = a.top(row);
             if self.hit(q, A::Toggle(t)) { c.fill(q, HOVER) }
             c.text(r(q.x + 12.0, q.y, q.w - 56.0, q.h), name, size, false, SILVER, Left);
+            if t == Toggle::Hotkeys {
+                let b = r(q.x + q.w - 38.0 - 66.0, q.y + (q.h - 17.0) / 2.0, 58.0, 17.0);
+                self.button(c, b, "Edit…", A::Shortcuts, false);
+            }
             let on = if t == Toggle::Startup { self.startup } else { Some(*self.flag(t)) };
             let k = r(q.x + q.w - 38.0, q.y + q.h / 2.0 - 6.0, 26.0, 12.0);
             c.round(k, 6.0, if on == Some(true) { 0xFF8A8E95 } else { 0xFF33363B });
@@ -742,6 +761,137 @@ impl Ui {
         self.button(c, r(no.x, no.y, no.w, 28.0), "Cancel", A::Cancel, false);
     }
 
+    // ---- shortcuts dialog ------------------------------------------------------------------
+
+    fn draw_shortcuts(&mut self, c: &mut Canvas, all: R) {
+        let Some(d) = &self.shortcuts else { return };
+        let (capture, held, note) = (d.capture.clone(), d.held, d.note.clone());
+        const ROW: f32 = 26.0;
+        let fixed = keys::ACTIONS.len();
+        c.fill(all, 0xB0000000);
+        self.hit(all, A::Cancel);
+        let (w, h) = (720.0, 128.0 + fixed as f32 * ROW);
+        let mut b = r((all.w - w) / 2.0, (all.h - h) / 2.0, w, h);
+        c.round(b, 6.0, 0xFF1B1D1F);
+        c.outline(b, 6.0, 0xFF44484E);
+        c.fill(r(b.x + 18.0, b.y, 34.0, 2.0), RED);
+        self.hit(b, A::Block);
+        b = b.inset(18.0, 0.0);
+        let mut t = b.top(44.0);
+        let k = t.right(30.0);
+        let sw = r(k.x + 4.0, k.y + 16.0, 26.0, 12.0);
+        let on = self.cfg.hotkeys;
+        self.hit(r(sw.x - 60.0, sw.y - 8.0, 90.0, 28.0), A::Toggle(Toggle::Hotkeys));
+        c.round(sw, 6.0, if on { 0xFF8A8E95 } else { 0xFF33363B });
+        c.dot(if on { sw.x + 20.0 } else { sw.x + 6.0 }, sw.y + 6.0, 4.2, if on { 0xFFFFFFFF } else { FAINT });
+        c.text(t, if on { "On" } else { "Off" }, 12.0, false, DIM, Right);
+        c.text(t, "Global hotkeys", 15.0, true, TEXT, Left);
+
+        let actions = self.cfg.actions();
+        let shown = (actions.len() - fixed).min(fixed);
+        let last = actions.len() - fixed - shown;
+        let first = { let d = self.shortcuts.as_mut().unwrap(); d.first = d.first.min(last); d.first };
+        let mut heads = b.top(20.0);
+        let half = (b.w - 20.0) / 2.0;
+        c.text(heads.left(half + 20.0), "ACTIONS", 10.5, true, FAINT, Left);
+        c.text(heads, "PROFILES", 10.5, true, FAINT, Left);
+        if last > 0 { c.text(heads, &format!("{}–{} of {}, scroll for more", first + 1, first + shown, shown + last), 10.5, false, FAINT, Right) }
+        for (i, (id, name)) in actions.iter().enumerate() {
+            let (x, line) = if i < fixed { (b.x, i) } else {
+                if !(first..first + shown).contains(&(i - fixed)) { continue }
+                (b.x + half + 20.0, i - fixed - first)
+            };
+            let q = r(x, b.y + line as f32 * ROW, half, ROW);
+            c.hline(q.x, q.y, q.w, EDGE);
+            c.text(r(q.x, q.y, q.w - 178.0, q.h), name, 12.0, false, SILVER, Left);
+            let k = r(q.x + q.w - 172.0, q.y + 3.0, 150.0, ROW - 6.0);
+            let hot = self.hit(k, A::Shortcut(i));
+            let key = self.cfg.keys.get(id).copied();
+            let waiting = capture.as_ref() == Some(id);
+            let clash = on && self.refused.contains(id);
+            c.round(k, 4.0, if waiting { BG } else if hot { 0xFF3A3D42 } else { RAISED });
+            if waiting || clash { c.outline(k, 4.0, if clash && !waiting { RED } else { SILVER }) }
+            let text = match key {
+                _ if waiting && held != 0 => format!("{}…", keys::mods_text(held)),
+                _ if waiting => "Press keys…".into(),
+                Some(h) => sys::hotkey_text(h),
+                None => "–".into(),
+            };
+            c.text(k.inset(4.0, 0.0), &text, 11.5, waiting, if waiting { TEXT } else if key.is_none() || !on { FAINT } else { TEXT }, Center);
+            if key.is_some() {
+                let e = r(q.x + q.w - 20.0, q.y + 3.0, 20.0, ROW - 6.0);
+                let hot = self.hit(e, A::ClearShortcut(i));
+                c.icon("close", e.x + 3.5, e.y + 3.5, 13.0, if hot { TEXT } else { FAINT });
+            }
+        }
+        let foot = b.bottom(44.0);
+        let ok = r(foot.x + foot.w - 84.0, foot.y + 4.0, 84.0, 28.0);
+        self.button(c, ok, "Done", A::Cancel, true);
+        self.button(c, r(ok.x - 116.0, ok.y, 108.0, 28.0), "Restore defaults", A::ResetShortcuts, false);
+        let note = if capture.is_some() && note.is_empty() { "Esc cancels, Del clears.".into() }
+            else if !note.is_empty() { note }
+            else if on && !self.refused.is_empty() { "Outlined in red: in use by another program.".into() }
+            else if !on { "Hotkeys are off. Turn them on at the top right.".into() }
+            else { "Click a shortcut to change it. They work from any program.".into() };
+        c.text(r(foot.x, ok.y, foot.w - 212.0, 28.0), &note, 11.5, false, DIM, Left);
+    }
+
+    pub fn capturing(&self) -> bool { self.shortcuts.as_ref().is_some_and(|d| d.capture.is_some()) }
+
+    /// Stop waiting for keys. The window layer then puts the registered shortcuts back.
+    pub fn stop_capture(&mut self) {
+        if let Some(d) = &mut self.shortcuts && d.capture.take().is_some() { d.held = 0; self.cmds.push(Cmd::Hotkeys) }
+    }
+
+    /// A key went down (or a modifier changed) while a shortcut is being recorded.
+    pub fn record(&mut self, vk: u32, mods: u8, down: bool) {
+        let Some(d) = &mut self.shortcuts else { return };
+        let Some(action) = d.capture.clone() else { return };
+        let vk = vk as u8;
+        d.held = mods;
+        if !down || keys::is_modifier(vk) { return }
+        d.note.clear();
+        match (mods, vk) {
+            (0, 0x1B) => {}
+            (0, 0x08 | 0x2E) => { self.cfg.bind(&action, None); self.dirty = true }
+            _ => {
+                let key = Hotkey { mods, vk };
+                if !key.usable() { d.note = "Add Ctrl, Alt or Win, or use a function key.".into(); return }
+                if let Some(loser) = self.cfg.bind(&action, Some(key)) {
+                    let name = self.cfg.actions().into_iter().find(|a| a.0 == loser).map_or(loser, |a| a.1);
+                    d.note = format!("{} was taken from “{name}”.", sys::hotkey_text(key));
+                }
+                self.dirty = true;
+            }
+        }
+        self.stop_capture();
+    }
+
+    /// Carry out a shortcut.
+    pub fn run(&mut self, action: &str) {
+        let toggle = |mode: i32, a: i32, b: i32| if mode == a { b } else { a };
+        let (mode, n, i) = (self.cfg.mode, self.cfg.profiles.len(), self.cfg.active_index());
+        let go = |ui: &mut Ui, i: Option<usize>| if let Some(i) = i { ui.cfg.mode = MODE_PROFILE; ui.act(A::Profile(i)) };
+        let find = |ui: &Ui, id: &str| ui.cfg.profiles.iter().position(|p| p.id == id);
+        match action {
+            "firmware" => self.act(A::Mode(MODE_FIRMWARE)),
+            "profile" => self.act(A::Mode(MODE_PROFILE)),
+            "manual" => self.act(A::Mode(MODE_MANUAL)),
+            "firmware-profile" => self.act(A::Mode(toggle(mode, MODE_FIRMWARE, MODE_PROFILE))),
+            "firmware-manual" => self.act(A::Mode(toggle(mode, MODE_FIRMWARE, MODE_MANUAL))),
+            "manual-profile" => self.act(A::Mode(toggle(mode, MODE_MANUAL, MODE_PROFILE))),
+            "next" => go(self, Some((i + 1) % n)),
+            "previous" => go(self, Some((i + n - 1) % n)),
+            "last" => { let i = find(self, &self.cfg.last_profile); go(self, i) }
+            "level-up" | "level-down" => {
+                let k = rank(self.cfg.manual_level as u8) + if action == "level-up" { 1 } else { -1 };
+                self.act(A::Manual(from_rank(k.clamp(0, 8))));
+            }
+            "window" => self.cmds.push(Cmd::ToggleWindow),
+            _ => { let i = action.strip_prefix("profile:").and_then(|id| find(self, id)); go(self, i) }
+        }
+    }
+
     fn open_modal(&mut self, edit: Option<usize>) {
         let p = match edit { Some(i) => self.cfg.profiles[i].clone(), None => self.templates()[0].clone() };
         let icon = PROFILE_ICONS.iter().position(|i| *i == p.icon).unwrap_or(0);
@@ -778,7 +928,7 @@ impl Ui {
                 if name.is_empty() { name = self.free_name(&t.name) }
                 let id = self.cfg.new_id();
                 self.cfg.profiles.push(Profile { id: id.clone(), name, icon, points: t.points });
-                self.cfg.profile = id;
+                self.cfg.choose(&id);
                 self.cfg.mode = MODE_PROFILE;
                 self.sel = (0, 0);
                 self.scroll = f32::MAX; // reveal it; clamped when drawn
@@ -810,6 +960,7 @@ impl Ui {
 
     pub fn press(&mut self, x: f32, y: f32, double: bool) {
         let a = self.at(x, y);
+        if !matches!(a, A::Shortcut(_)) { self.stop_capture() }
         if a != A::DeleteProfile { self.confirm_delete = false }
         if !matches!(a, A::Nudge(_)) { self.typed.clear() }
         match a {
@@ -825,7 +976,8 @@ impl Ui {
             A::Mode(m) => self.cfg.mode = m,
             A::Manual(l) => { self.cfg.manual_level = l as i32; self.cfg.mode = MODE_MANUAL }
             A::Profile(i) if i < self.cfg.profiles.len() => {
-                self.cfg.profile = self.cfg.profiles[i].id.clone();
+                let id = self.cfg.profiles[i].id.clone();
+                self.cfg.choose(&id);
                 // On the editing page a click only selects unless profiles are in charge already.
                 if !(self.basic && self.page == 1) { self.cfg.mode = MODE_PROFILE }
                 self.sel = (0, 0);
@@ -842,6 +994,8 @@ impl Ui {
                 if !self.cfg.profiles[i].is_builtin() {
                     self.cfg.profiles.remove(i);
                     self.cfg.profile = BUILTINS[0].id.into();
+                    self.cfg.sanitise(); // drops its shortcut
+                    self.cmds.push(Cmd::Hotkeys);
                     self.sel = (0, 0);
                 }
             }
@@ -872,6 +1026,16 @@ impl Ui {
                 self.cfg.sanitise();
             }
             A::Units(f) => self.cfg.fahrenheit = f,
+            A::ClearShortcut(i) => {
+                if let Some((id, _)) = self.cfg.actions().get(i) { self.cfg.bind(id, None); }
+                if let Some(d) = &mut self.shortcuts { d.note.clear() }
+                self.cmds.push(Cmd::Hotkeys);
+            }
+            A::ResetShortcuts => {
+                self.cfg.reset_keys();
+                if let Some(d) = &mut self.shortcuts { d.note = "Defaults restored.".into() }
+                self.cmds.push(Cmd::Hotkeys);
+            }
             _ => changed = false,
         }
         match a {
@@ -886,6 +1050,13 @@ impl Ui {
             A::Min => self.cmds.push(Cmd::Minimize),
             A::Close => self.cmds.push(Cmd::Close),
             A::Save => self.save_modal(),
+            A::Shortcuts => self.shortcuts = Some(Shortcuts::default()),
+            A::Shortcut(i) => {
+                let id = self.cfg.actions().get(i).map(|a| a.0.clone());
+                if let Some(d) = &mut self.shortcuts { (d.capture, d.held) = (id, 0); d.note.clear() }
+                self.cmds.push(Cmd::Hotkeys); // pauses them, so that existing ones can be pressed
+            }
+            A::Cancel if self.shortcuts.is_some() => { self.stop_capture(); self.shortcuts = None }
             A::Cancel if self.modal.take().is_some() => self.cmds.push(Cmd::CloseEdit),
             A::Icon(i) => if let Some(m) = &mut self.modal { m.icon = i },
             A::Template(i) => {
@@ -991,6 +1162,10 @@ impl Ui {
 
     pub fn wheel(&mut self, x: f32, y: f32, notches: f32) {
         if self.modal.is_some() { return }
+        if let Some(d) = &mut self.shortcuts {
+            d.first = if notches > 0.0 { d.first.saturating_sub(1) } else { d.first + 1 }; // limited when drawn
+            return;
+        }
         match self.at(x, y) {
             A::Cell(i, k) => { self.sel = (i, k); self.nudge(notches.signum() as i32) }
             A::Step(k, _) => self.act(A::Step(k, notches.signum() as i32)),
@@ -1008,6 +1183,10 @@ impl Ui {
         const ESC: u32 = 27;
         if self.modal.is_some() {
             match vk { ENTER => self.act(A::Save), ESC => self.act(A::Cancel), _ => return false }
+            return true;
+        }
+        if self.shortcuts.is_some() {
+            if vk == ESC || vk == ENTER { self.act(A::Cancel) }
             return true;
         }
         let editing = self.chart.w > 0.0;
@@ -1029,7 +1208,7 @@ impl Ui {
 
     /// Digits typed into the selected cell apply as soon as they form a valid value.
     pub fn digit(&mut self, ch: char) {
-        if !ch.is_ascii_digit() || self.chart.w <= 0.0 || self.modal.is_some() { return }
+        if !ch.is_ascii_digit() || self.chart.w <= 0.0 || self.modal.is_some() || self.shortcuts.is_some() { return }
         if self.typed.len() >= 3 { self.typed.clear() }
         self.typed.push(ch);
         let v: i32 = self.typed.parse().unwrap_or(0);

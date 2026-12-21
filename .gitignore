@@ -43,3 +43,4 @@
 # Rust version
 /target/
 /dist/
+__pycache__/

@@ -63,6 +63,17 @@ fn set_value(name: &str, value: &str) {
 pub fn basic_layout() -> bool { reg_string(KEY, "Layout") == "basic" }
 pub fn set_basic_layout(b: bool) { set_value("Layout", if b { "basic" } else { "pro" }) }
 
+/// How a shortcut reads on this keyboard: punctuation keys depend on the layout.
+pub fn hotkey_text(h: crate::keys::Hotkey) -> String {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{MAPVK_VK_TO_CHAR, MapVirtualKeyW};
+    let name = crate::keys::key_name(h.vk);
+    let ch = if name.starts_with("Key") { (unsafe { MapVirtualKeyW(h.vk as u32, MAPVK_VK_TO_CHAR) }) & 0xFFFF } else { 0 };
+    match char::from_u32(ch).filter(|c| !c.is_control() && !c.is_whitespace()) {
+        Some(c) => format!("{}{}", crate::keys::mods_text(h.mods), c.to_uppercase()),
+        None => h.text(),
+    }
+}
+
 fn schtasks(args: &[&str]) -> bool {
     let exe = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or("C:\\Windows".into())).join("System32\\schtasks.exe");
     std::process::Command::new(exe).args(args).creation_flags(CREATE_NO_WINDOW).output().is_ok_and(|o| o.status.success())

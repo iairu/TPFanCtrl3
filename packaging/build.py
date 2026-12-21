@@ -5,10 +5,12 @@
     packaging/build.py --bump minor      or: major
     packaging/build.py                   rebuild the current version
 
-Runs on Linux with: rustup target i686-pc-windows-gnu, gcc-mingw-w64-i686, wixl, msitools.
+Runs on Linux with: rustup target i686-pc-windows-gnu, gcc-mingw-w64-i686, wixl, msitools, Python package olefile.
 Windows Installer only upgrades in place when the version goes up, hence --bump.
 """
-import os, re, shutil, subprocess, sys, zipfile
+import os, re, subprocess, sys, zipfile
+
+import msitables
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.chdir(ROOT)
@@ -41,7 +43,7 @@ class Dialog:
     Collects rows for the Windows Installer UI tables; wixl's own support for them is incomplete.
     """
     VISIBLE, ENABLED, SUNKEN, INDIRECT, CLEAR, SHIELD = 1, 2, 4, 8, 0x30000, 0x800000
-    MODAL, MODELESS, ERROR, DISK_SPACE = 7, 5, 0x10003, 39  # Visible|Modal|Minimize, ...
+    MODAL, MODELESS, ERROR, DISK_SPACE = 7, 5, 0x10007, 39  # Visible|Modal|Minimize, ...
 
     def __init__(self, id, title="", text="", dark=False, buttons="", kind=MODAL, size=(370, 270), first="Next"):
         self.id, self.size, self.kind = id, size, kind
@@ -90,8 +92,8 @@ class Dialog:
         chain = [c[0] for c in self.controls if c not in bottom and c[1] not in ("Bitmap", "Line", "ProgressBar")
                  and (c[1] != "Text" or "&" in c[8])]
         chain += [c[0] for c in sorted(bottom, key=lambda c: c[0] != self.default)]
-        follow = dict(zip(chain, chain[1:] + chain[:1]))
-        first = self.default or chain[0]
+        follow = dict(zip(chain, chain[1:] + chain[:1])) if self.kind != self.ERROR else {}
+        first = "ErrorText" if self.kind == self.ERROR else self.default or chain[0]
         return {
             "Dialog": [(self.id, 50, 50, *self.size, self.kind, "[ProductName] Setup", first, self.default, self.cancel)],
             "Control": [(self.id, *c, follow.get(c[0], ""), "") for c in self.controls],
@@ -104,12 +106,15 @@ class Dialog:
 
 SCHEMA = {  # columns, types, number of key columns
     "Dialog": ("Dialog HCentering VCentering Width Height Attributes Title Control_First Control_Default Control_Cancel", "s72 i2 i2 i2 i2 I4 L128 s50 S50 S50", 1),
-    "Control": ("Dialog_ Control Type X Y Width Height Attributes Property Text Control_Next Help", "s72 s50 s20 i2 i2 i2 i2 I4 S50 L0 S50 L50", 2),
+    "Control": ("Dialog_ Control Type X Y Width Height Attributes Property Text Control_Next Help", "s72 s50 s20 i2 i2 i2 i2 I4 S72 L0 S50 L50", 2),
     "ControlEvent": ("Dialog_ Control_ Event Argument Condition Ordering", "s72 s50 s50 s255 S255 I2", 5),
     "ControlCondition": ("Dialog_ Control_ Action Condition", "s72 s50 s50 s255", 4),
     "EventMapping": ("Dialog_ Control_ Event Attribute", "s72 s50 s50 s50", 3),
     "CheckBox": ("Property Value", "s72 S64", 1),
     "RadioButton": ("Property Order Value X Y Width Height Text Help", "s72 i2 s64 i2 i2 i2 i2 L0 L50", 2),
+    "ListBox": ("Property Order Value Text", "s72 i2 s64 L64", 2),
+    "ComboBox": ("Property Order Value Text", "s72 i2 s64 L64", 2),
+    "ListView": ("Property Order Value Text Binary_", "s72 i2 s64 L64 S72", 2),
     "TextStyle": ("TextStyle FaceName Size Color StyleBits", "s72 s32 i2 I4 I2", 1),
     "Upgrade": ("UpgradeCode VersionMin VersionMax Language Attributes Remove ActionProperty", "s38 S20 S20 S255 i4 S255 s72", 5),
     "UIText": ("Key Text", "s72 L255", 1),
@@ -123,7 +128,8 @@ def ui_tables():
                         ("LAYOUT", 2, "basic", 170, 0, 150, 14, "B&asic (several pages)", "")],
         "TextStyle": [("Normal", "Segoe UI", 8, "", ""), ("Dark", "Segoe UI", 8, grey(200), ""),
                       ("Dark_Title", "Segoe UI", 10, grey(230), 1), ("Dark_Big", "Segoe UI", 14, grey(230), "")],
-        "UIText": [("bytes", "bytes"), ("KB", "KB"), ("MB", "MB"), ("GB", "GB"), ("NewFolder", "New folder|New folder")],
+        "ListBox": [], "ComboBox": [], "ListView": [],  # empty, but expected to exist
+        "UIText": [("AbsentPath", ""), ("bytes", "bytes"), ("KB", "KB"), ("MB", "MB"), ("GB", "GB"), ("NewFolder", "New folder|New folder")],
     }
     for d in dialogs():
         for name, rows in d.rows().items():
@@ -215,7 +221,7 @@ def dialogs():
         .button("OK", 172, "OK", 192, default=True, events=[("SetTargetPath", "[_BrowseProperty]"), ("EndDialog", "Return")]) \
         .button("Cancel", 233, "Cancel", 192, cancel=True, events=[("Reset", "0"), ("EndDialog", "Return")])
     # Windows Installer prescribes these control names and lines the buttons up itself.
-    p = page("ErrorDlg", size=(270, 105), kind=Dialog.ERROR).add("Text", "ErrorText", 20, 15, 230, 55, attr=0x20000)
+    p = page("ErrorDlg", size=(270, 105), kind=Dialog.ERROR).add("Text", "ErrorText", 20, 15, 230, 55, "Information text", attr=0x20000)
     for t in ["Abort", "Cancel", "Ignore", "No", "OK", "Retry", "Yes"]:
         p.button(t[0], 100, t, 80, events=[("EndDialog", "Error" + t.capitalize())])
     return d
@@ -367,13 +373,17 @@ def main():
 
 
 def finish(msi, v):
-    """What wixl cannot express is written into the database directly."""
-    run("msibuild", msi, "-q", "UPDATE `Component` SET `Condition` = 'DESKTOPSHORTCUT = \"1\"' WHERE `Component` = 'Desktop'")
-    # Without a version here, an upgrade would judge the installed program to be newer and lose it.
-    run("msibuild", msi, "-q", f"UPDATE `File` SET `Version` = '{v}.0', `Language` = '1033' WHERE `File` = 'MainExe'")
-    # Handed over from the wizard to the elevated part of the installation.
+    """What wixl cannot express is written into the database directly, then checked."""
     secure = "WIX_DOWNGRADE_DETECTED;WIX_UPGRADE_DETECTED;INSTALLDIR;LAYOUT;STARTUP;DESKTOPSHORTCUT;PREV_DIR;PREV_LAYOUT;PREV_STARTUP;PREV_DESKTOP"
-    run("msibuild", msi, "-q", f"UPDATE `Property` SET `Value` = '{secure}' WHERE `Property` = 'SecureCustomProperties'")
+    queries = [
+        "UPDATE `Component` SET `Condition` = 'DESKTOPSHORTCUT = \"1\"' WHERE `Component` = 'Desktop'",
+        # Without a version here, an upgrade would judge the installed program to be newer and lose it.
+        f"UPDATE `File` SET `Version` = '{v}.0', `Language` = '1033' WHERE `File` = 'MainExe'",
+        # Handed over from the wizard to the elevated part of the installation.
+        f"UPDATE `Property` SET `Value` = '{secure}' WHERE `Property` = 'SecureCustomProperties'",
+        # 34: command line with a working directory, + 192: do not wait for it
+        "UPDATE `CustomAction` SET `Type` = 226, `Source` = 'INSTALLDIR' WHERE `Action` = 'LaunchApp'",
+    ]
     tables = ui_tables()
     # 1 + 512: a rebuild of the same version replaces the installed one too, instead of sitting beside it.
     code = "{" + UPGRADE_CODE + "}"
@@ -388,8 +398,9 @@ def finish(msi, v):
         with open(f"target/msi/{name}.idt", "w", newline="") as f:
             f.write("\r\n".join(lines) + "\r\n")
         run("msibuild", msi, "-i", f"target/msi/{name}.idt")
-    # 34: command line with a working directory, + 192: do not wait for it
-    run("msibuild", msi, "-q", "UPDATE `CustomAction` SET `Type` = 226, `Source` = 'INSTALLDIR' WHERE `Action` = 'LaunchApp'")
+    for q in queries:
+        run("msibuild", msi, "-q", q)
+    msitables.finish(msi)
 
 
 if __name__ == "__main__":

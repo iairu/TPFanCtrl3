@@ -1,193 +1,186 @@
+<div align="center">
+
+<img src="docs/logo.png" alt="TPFanCtrl3 logo: a silver fan above a red bar" width="128">
+
 # TPFanCtrl3
 
-A fast, native fan controller for supported business laptops on Windows 10/11, rewritten in Rust from TPFanCtrl2.
-The original C++ program is kept in `fancontrol/` and described [further down](#tpfanctrl2-).
+**Fast, native fan control for business laptops on Windows.**
 
-- One dense page for professionals, or a basic layout with several pages (chosen in setup, switchable in settings)
-- Eight ready-made profiles with icons, plus your own based on templates; curves are edited by mouse, wheel or keyboard
-- Two fans, up to 12 sensors, history, event log, tray icon, optional launch at startup, `TPFanControl.ini` import
-- The fan goes back to the firmware on exit, sleep, closed lid, failed readings and critical temperature
+<img src="docs/professional.png" alt="Professional mode: fan curve, profiles, sensors, history and settings on one page" width="860">
 
-It reaches the embedded controller through the signed [PawnIO](https://pawnio.eu) driver, which is installed separately,
-or through TVicPort if that is already present. On hardware it does not recognise it only monitors
-(`force=1` in `%ProgramData%\TPFanCtrl3\config.ini` overrides this at your own risk).
+*Professional mode: everything on one page*
 
-### Building
+<img src="docs/basic.png" alt="Basic mode: overview page with readings and profile cards" width="640">
 
-```
-cargo test                      # logic tests, on any system
-packaging/build.py --bump       # next version -> dist/TPFanCtrl3-<version>.zip with the installer
-```
+*Basic mode: larger controls on several pages*
 
-The build script runs on Linux and needs the Rust target `i686-pc-windows-gnu`, `gcc-mingw-w64-i686`, `wixl` and `msitools`.
-`TPFanCtrl3.exe --demo` runs with a simulated machine. The installer accepts `INSTALLDIR`, `LAYOUT=pro|basic`,
-`STARTUP=0|1` and `DESKTOPSHORTCUT=1` for silent installation (`msiexec /i ... /qn`).
+[![Release](https://img.shields.io/github/v/release/iairu/TPFanCtrl3?label=release&color=d92b2b)](https://github.com/iairu/TPFanCtrl3/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/iairu/TPFanCtrl3/total?color=c3c7cc)](https://github.com/iairu/TPFanCtrl3/releases)
+[![License: Unlicense](https://img.shields.io/badge/license-Unlicense-c3c7cc)](LICENSE)
+[![Platform: Windows 10 and 11](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-44484e)](#requirements)
+[![Written in Rust](https://img.shields.io/badge/written%20in-Rust-44484e?logo=rust)](https://www.rust-lang.org)
+<br>
+[![Last commit](https://img.shields.io/github/last-commit/iairu/TPFanCtrl3?color=44484e)](https://github.com/iairu/TPFanCtrl3/commits)
+[![Issues](https://img.shields.io/github/issues/iairu/TPFanCtrl3?color=44484e)](https://github.com/iairu/TPFanCtrl3/issues)
+[![Stars](https://img.shields.io/github/stars/iairu/TPFanCtrl3?color=44484e)](https://github.com/iairu/TPFanCtrl3/stargazers)
+[![Pull requests welcome](https://img.shields.io/badge/pull%20requests-welcome-c3c7cc)](#contributing)
+[![Code of conduct](https://img.shields.io/badge/code%20of%20conduct-read-c3c7cc)](CODE_OF_CONDUCT.md)
 
----
+[Install](#install) · [Profiles](#profiles) · [Hotkeys](#hotkeys) · [Settings](#settings-and-files) · [Troubleshooting](#troubleshooting) · [Build](#build) · [Credits](#credits)
 
-# TPFanCtrl2 <img src="https://raw.githubusercontent.com/Shuzhengz/TPFanCtrl2/main/fancontrol/res/app.ico" alt = "App Icon" width = "30"/>
+</div>
 
-ThinkPad Fan Control 2, a fan control utility for ThinkPad users running Windows 10/11
+TPFanCtrl3 is a Rust rewrite of [TPFanCtrl2](https://github.com/Shuzhengz/TPFanCtrl2). It reads the laptop's embedded
+controller and drives the fan by a curve you choose.
 
-## About
+> [!WARNING]
+> A curve that is too quiet for your workload lets the machine run hot. Use this at your own risk.
+> The Rust version is new and has so far been tested with a simulated controller, not across real machines:
+> watch the temperatures when you first use it, and please [report](https://github.com/iairu/TPFanCtrl3/issues) how it works on your model.
 
-This is a fork of the [original TPFC](https://github.com/ThinkPad-Forum/TPFanControl/tree/master/fancontrol), and is based on 
-[byrnes' dual fan mod](https://github.com/byrnes/TPFanControl).
-It's updated it to work with two fan devices. The default fan profile prioritizes fan noise, with fans only turning on at 60C. This can be changed by editing 
-`tpfancontrol.ini`.
+## Features
 
-Visual Studio 2022 Community was used to build and debug.
-
-<p align="center">
-  <img src="https://raw.githubusercontent.com/Shuzhengz/TPFanCtrl2/master/fancontrol/res/TPFC2.png" alt="Example Photo" width="750"/>
-</p>
-
-**Important: This software is released as a public domain software, there is no warranty or promise of bug fixes. The binaries and its source code are provided "as is", 
-and should be used at your own risk. For more information, please refer to <http://unlicense.org/>.**
-
-Please note that I'm very busy with other work for the time being so it'll take a while for me to get to new issues, however please feel free to create pull requests,
-I will review those as soon as possible.
-
-Also check out scorpion421's plugin [here](https://github.com/scorpion421/TPFanCtrl2---Fan-Control-Plugin)
+- **Two layouts**: a dense single page for professionals, or a basic one with several pages. Choose in setup, switch any time.
+- **Eight profiles** with icons, plus your own from templates. Edit curves by mouse, wheel or keyboard.
+- **Hotkeys** for every action and every profile, all configurable.
+- **Two fans and up to 12 sensors**, with history, event log and optional CSV recording.
+- **Safe by default**: the fan returns to the firmware on exit, sleep, closed lid, failed readings or critical temperature.
+- **Small and quick**: one executable of about 1 MB, no runtime to install, tray icon, optional launch at startup.
+- **Imports** your old `TPFanControl.ini`, including its curves and hotkeys.
 
 ## Requirements
 
-To avoid errors, either install [tvicport](https://www.entechtaiwan.com/dev/port/index.shtm) manually or install the original version of TPFanControl found 
-[here](https://sourceforge.net/projects/tp4xfancontrol/) (source code [here](https://github.com/ThinkPad-Forum/TPFanControl)), 
-and run the dual-fan version instead of the original version.
+- Windows 10 or 11 and administrator rights
+- A ThinkPad with the classic embedded controller layout. On anything it does not recognise, the program only monitors.
+- The free, signed [PawnIO](https://pawnio.eu) driver. An existing TVicPort installation works as a fallback.
 
-Administration permission is required for the program to be able to control system fan speed.
+The predecessor was confirmed on P53, P1 Gen 7, P16 Gen 1 AMD, T16 Gen 1 AMD, X1 Carbon Gen 12, X230T, Z13 and Z16 Gen 1/2.
+Those are the best candidates here too, but they have not been retested. The P50 and ThinkBooks are known to use different registers.
 
-Windows 10 or 11 is required to run the program. Windows XP, Vista, 7, and 8 may work, but are untested and should not be expected to.
+## Install
 
+1. Install the driver from [pawnio.eu](https://pawnio.eu).
+2. Download `TPFanCtrl3-<version>.zip` from the [latest release](https://github.com/iairu/TPFanCtrl3/releases/latest) and unpack it.
+3. Open the `.msi` and follow the wizard: notice, target folder, layout and startup options, **Install**, **Finish**.
 
-## Configuring
+The installer is not code-signed, so Windows may show an "unknown publisher" warning.
+Close other fan control programs first, since two of them would fight over the fan.
 
-You can configure the behaviour of the program by editing the values inside the `TPFanControl.ini` file that comes with the program,
+**Update**: run a newer installer over the old version. Your folder, options, profiles and settings are kept.
 
-The `TPFanControl.ini` file should always be in the same directory as the `fancontrol.exe` executable file.
+**Uninstall**: Windows *Settings → Apps*. Profiles stay in `%ProgramData%\TPFanCtrl3`; delete that folder to remove them too.
 
-Example of configurable parameters:
+**Silent installation**, from an elevated prompt:
 
-- Temperature refresh cycle time
-- Start minimized in the taskbar tray
-- Max read errors before the program auto shuts down
-- Log program log to file & log data to CSV file
-- Configure the fan curve in smart mode
-- Configure a second smart mode that is accessable in the tray
-- Temperature threshold to exit the manual mode
+```bat
+msiexec /i TPFanCtrl3-3.1.0.msi /qn LAYOUT=pro STARTUP=1 DESKTOPSHORTCUT=1 INSTALLDIR="C:\Tools\TPFanCtrl3"
+```
 
-### Manual Fan Levels
+| Property | Values | Default |
+| --- | --- | --- |
+| `LAYOUT` | `pro`, `basic` | `pro` |
+| `STARTUP` | `1`, `0` | `1` |
+| `DESKTOPSHORTCUT` | `1`, or leave out | none |
+| `INSTALLDIR` | a folder | `Program Files (x86)\TPFanCtrl3` |
 
-| Normal: | Advanced:|
-| --- | ----------- |
-| 0 - Off | 0 - Off |
-| 1 - 30% | 50 - 40% |
-| 2 - 40% | 60 - 60% |
-| 3 - 45% | 70 - 100% |
-| 4 - 50% | 80 - 100% |
-| 5 - 60% |
-| 6 - 65% |
-| 7 - 65% |
+## Profiles
 
-<h5>Advanced level value is converted into hex before being read by the EC, the value above is a rough estimate of what to expect</h5>
+| Profile | Meant for |
+| --- | --- |
+| Balanced | Everyday default |
+| Silent | Fan off until 65 °C |
+| Meeting | Low, steady speed without ramping |
+| Battery | Few fan starts |
+| Cool Touch | A cool palm rest and underside |
+| Performance | Headroom for boost clocks |
+| Sustained Load | Long builds and renders |
+| Full Speed | Maximum airflow |
 
-<h5>The 0-7 range is intended to be used as the fan levels intended by the manufacture (7 being the highest that the laptop BIOS can go), and to take full advantage of 
-the fan you'll need to enter 0-128 in hex (for example, 128 in hex is 0x80, which is entered as 80).</h5>
+**+ New** creates a profile from any of these, from a neutral linear curve, or from a copy of the current one.
+In the chart, drag a point, double-click to add one, right-click to remove one. In the table, use the wheel, the arrow keys or type a number.
+Rise and fall margins delay a level change so that the fan does not hunt around a threshold.
 
-### Additional Information
+## Hotkeys
 
-You can find additional information here on the ThinkPad Wiki: [https://thinkwiki.de/TPFanControl](https://thinkwiki.de/TPFanControl).
+Hotkeys work from any program. They are off until you switch on **Global hotkeys** in the settings.
+**Edit…** lists every action and profile: click a shortcut, press the new keys, done. <kbd>Del</kbd> clears it, <kbd>Esc</kbd> cancels.
 
+| Default | Action |
+| --- | --- |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd> | Firmware control |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> | Profile control |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd> | Manual control |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>1</kbd> … <kbd>8</kbd> | The eight built-in profiles |
+| *not set* | Toggle between two modes, next, previous or last used profile, manual level up or down, show or hide the window, your own profiles |
 
-## Building Instructions
+A shortcut needs <kbd>Ctrl</kbd>, <kbd>Alt</kbd> or <kbd>Win</kbd>, unless it is a function or media key.
+One that another program already uses is outlined in red.
 
-Building this program requires Microsoft Visual Studio 2022 Community
+## Settings and files
 
-The project should have the correct configuration upon opening the project file `fancontrol.sln`, though you might have to manually copy and paste the `.ini` file into 
-the Debug folder to test the built program
+Everything is kept in `%ProgramData%\TPFanCtrl3`: settings and profiles in `config.ini`, and the logs if you turn them on.
+Close the program before editing `config.ini` by hand. Some options exist only there:
 
-The project currently builds with the configuration: `Debug` `Win32` (You will need admin permission to run the built program)
+| Key | Meaning |
+| --- | --- |
+| `key.<action>` | Shortcut, such as `key.next=Ctrl+Alt+PgUp`, or `none` |
+| `sensor1` … `sensor12`, `offset1` … | Sensor names and corrections |
+| `warn1`, `warn2`, `warn3` | Temperatures at which the colours change |
+| `driver` | `auto`, `pawnio` or `tvicport` |
+| `force` | `1` allows fan control on unrecognised hardware, at your own risk |
 
-Do not build the project without TPFCIcon and TPFCIcon_noballons, they are necessary parts of the application and the main fan control software will not function without 
-them
+Command line: `--minimized`, `--basic`, `--pro`, `--quit`, and `--demo` for a look around with simulated hardware.
 
-The source code of spinoff releases of the program (i.e. 2.1.5 B) for different machines are stored within the archive direcotry, you can build them by subsituting the 
-main fancontrol directory with the fancontrol directory of the desiered version. Note that TPFCIcon and TPFCIcon_noballons should stay the same for every release.
+## Troubleshooting
 
-### Note
+| Problem | What to do |
+| --- | --- |
+| "No driver" | Install [PawnIO](https://pawnio.eu); the program connects by itself. |
+| "Monitoring only" | Your model was not recognised. See `force` above. |
+| Second fan shows nothing | Turn off *Second fan* if the laptop has only one. |
+| Wrong or stuck sensor | Click it in the sensor list to ignore it. |
+| Installer error 2881 | Fixed in 3.1.0; it affected the 3.0.0 installer. |
+| Something else | Turn on *Event log to file* and attach the log to an [issue](https://github.com/iairu/TPFanCtrl3/issues). |
 
-If you get Linker Tools Error LNK2026: module unsafe for SAFESEH image when building:
+## Build
 
-- Go to Project properties -> Configuration Properties -> Linker -> Advanced
-- Disable option `Image has Safe Exception Handlers` (No (/SAFESEH:NO)
+```sh
+cargo test                       # logic tests, on any system
+packaging/build.py --bump        # next version, then dist/TPFanCtrl3-<version>.zip
+```
 
-## Running at startup (Not Recommended)
+The build script runs on Linux and needs the Rust target `i686-pc-windows-gnu`, `gcc-mingw-w64-i686`, `wixl`, `msitools`
+and the Python package `olefile`. The program is in `src/`, the installer in `packaging/`, and `assets/render.py` draws the logo and installer art.
 
-You can choose to run TPFC at startup:
+The original C++ program is still in `fancontrol/`, with its [own documentation](docs/TPFanCtrl2.md).
 
-- Right-click on fancontrol.exe and select copy
-- Press Windows-r or search for run in the start menu
-- Type `shell:startup` in the run box
-- Right click in the window that opens and select paste shortcut
+## Contributing
 
-Note: This won't start TPFC until you reboot.
+Bug reports, test results from real machines, translations of the documentation and pull requests are all welcome.
+Please follow the [code of conduct](CODE_OF_CONDUCT.md). By contributing you agree to place your contribution in the public domain:
 
+> I dedicate any and all copyright interest in this software to the public domain. I make this dedication for the benefit
+> of the public at large and to the detriment of my heirs and successors. I intend this dedication to be an overt act of
+> relinquishment in perpetuity of all present and future rights to this software under copyright law.
 
-## Uninstall
+## Credits
 
-Delete the folder containing the program and the ini file.
+TPFanCtrl3 stands on two decades of work by others:
 
-That's it, there's no residual files.
+- **shimodax** and **troubadix**, authors of the original [TPFanControl](https://sourceforge.net/projects/tp4xfancontrol/)
+- the [ThinkPad-Forum](https://github.com/ThinkPad-Forum/TPFanControl) community, for keeping its source available
+- [**byrnes**](https://github.com/byrnes/TPFanControl), for dual fan support
+- [**Shuzhengz**](https://github.com/Shuzhengz) (Tom Zhang), author of [TPFanCtrl2](https://github.com/Shuzhengz/TPFanCtrl2), which this repository is forked from
+- TPFanCtrl2 contributors [FanDjango](https://github.com/FanDjango), [y1lichen](https://github.com/y1lichen),
+  [mikooomich](https://github.com/mikooomich), [en1003QwQ](https://github.com/en1003QwQ) and [kganjam](https://github.com/kganjam)
+- [scorpion421](https://github.com/scorpion421/TPFanCtrl2---Fan-Control-Plugin), for the Fan Control plugin
+- [namazso](https://github.com/namazso), for PawnIO and its embedded controller module
+- the authors of [tiny-skia](https://github.com/linebender/tiny-skia) and [windows-rs](https://github.com/microsoft/windows-rs)
 
-If you added the program to run at startup, you will have to also delete the shortcut from the start up folder.
+## License
 
-## Known Issues
+Public domain, under the [Unlicense](LICENSE). Bundled third-party parts keep their own licences, listed in
+[THIRD-PARTY.txt](packaging/THIRD-PARTY.txt).
 
-On single-fan devices, the fan speed will sometimes fail to show up. The problem is in the process of being fixed
-
-Sometimes the fans will fail to sync, with one ramping up and the other not.
-This will usually fix itself, but to fix it manually, switch to BIOS mode, then switch back to the desired mode
-
-It will also sometimes take a longer time for the speed to update and the fans to spin up.
-This is caused by EC management for the newer ThinkPad BIOS. There is currently no way around it.
-
-### ThinkPad P50
-
-P50 Laptop users should use the 2.1.5B release as the fan control parameters are different, but the temperature is currently broken in the build, so it is recommended to 
-use it in manual mode only
-
-### Thinkbooks
-
-Some thinkbook models have different EC address, so the program might not work
-
-## Bleeding Edge Releases
-
-FanDjango is currently refactoring, streamlining and cleaning up TPFanControl2, clarifying messages and log texts and
-also adding some enhancements as requested by users in the issues here in this repo. These are **early beta** released under
-FanDjango's [V2.3.9 release](https://github.com/FanDjango/TPFanCtrl2/releases/tag/V2.3.9). When sufficient feedback is
-received these may be incorporated into the main trunk here.
-
-Confirmed support for: P53, Z13, Z16 Gen 1, Z16 Gen 2, P16 Gen1 AMD, T16 Gen1 AMD, X1 carbon gen12, X230T, P1 Gen7
-
-### Contributing
-
-Please open a pull request and have at lease one review to merge it into main
-
-By doing so, you agree to dedicate your contribution to the public domain. In compliance with the Unlicense license, you must agree to the following:
-
-> I dedicate any and all copyright interest in this software to the
-public domain. I make this dedication for the benefit of the public at
-large and to the detriment of my heirs and successors. I intend this
-dedication to be an overt act of relinquishment in perpetuity of all
-present and future rights to this software under copyright law.
-
-For more information, please refer to <http://unlicense.org/>
-
-## Licensing
-This program is under the Unlicense "license"
-
-This means that the software is released into the public domain, and therefore does not technically have a license
-
-The author claims no copyright, copyleft, license or whatsoever for the program itself. You may use, reuse or distribute its binaries or source code in any desired way 
-or form, Useage of binaries or source shall be entirely and without exception at your own risk.
+This is an independent project. It is not affiliated with or endorsed by Lenovo; ThinkPad and ThinkBook are its trademarks
+and are named here only to describe compatibility.

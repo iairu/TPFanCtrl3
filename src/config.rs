@@ -1,6 +1,8 @@
 //! Settings, profiles, the config file, and import of legacy TPFanControl.ini files.
 
 use crate::curve::{AUTO, FULL, Point, normalise, pt};
+use crate::keys::{self, Hotkey};
+use std::collections::BTreeMap;
 use std::fmt::Write;
 
 pub const SENSORS: usize = 12;
@@ -95,6 +97,8 @@ macro_rules! settings {
             pub sensor_names: [String; SENSORS],
             pub offsets: [Offset; SENSORS],
             pub profiles: Vec<Profile>,
+            /// Shortcuts by action id; actions without one are absent.
+            pub keys: BTreeMap<String, Hotkey>,
         }
         impl Default for Config {
             fn default() -> Config {
@@ -103,6 +107,7 @@ macro_rules! settings {
                     sensor_names: SENSOR_NAMES.map(String::from),
                     offsets: Default::default(),
                     profiles: BUILTINS.iter().map(Builtin::profile).collect(),
+                    keys: default_keys(),
                 }
             }
         }
@@ -123,6 +128,7 @@ macro_rules! settings {
 settings! {
     mode: i32 = MODE_PROFILE;
     profile: String = "balanced".into();
+    last_profile: String = String::new(); // the one used before, for the "last used" shortcut
     manual_level: i32 = 3;
     cycle: i32 = 3;                 // seconds between EC reads
     manual_exit: i32 = 80;          // °C at which manual mode falls back to the profile
@@ -152,6 +158,11 @@ settings! {
     driver: String = "auto".into(); // auto | pawnio | tvicport
     force: bool = false;            // allow writes on hardware that is not recognised
     ignore: String = String::new(); // comma separated sensor numbers (1-12) or names
+}
+
+fn default_keys() -> BTreeMap<String, Hotkey> {
+    let profiles = BUILTINS.iter().map(|b| format!("profile:{}", b.id));
+    keys::ACTIONS.iter().map(|a| a.0.to_string()).chain(profiles).filter_map(|a| Some((keys::default_for(&a)?, a))).map(|(k, a)| (a, k)).collect()
 }
 
 fn ints(s: &str) -> Vec<i32> {
@@ -194,6 +205,8 @@ impl Config {
                     }
                     _ => {}
                 }
+            } else if let Some(action) = k.strip_prefix("key.") {
+                c.bind(action, Hotkey::parse(v));
             } else if let Some(n) = k.strip_prefix("sensor").and_then(|n| n.parse::<usize>().ok()) {
                 if (1..=SENSORS).contains(&n) { c.sensor_names[n - 1] = clean(v, 8) }
             } else if let Some(n) = k.strip_prefix("offset").and_then(|n| n.parse::<usize>().ok()) {
@@ -231,6 +244,30 @@ impl Config {
         if !self.profiles.iter().any(|p| p.id == self.profile) {
             self.profile = self.profiles[0].id.clone();
         }
+        let known: Vec<String> = self.actions().into_iter().map(|a| a.0).collect();
+        self.keys.retain(|k, _| known.contains(k));
+    }
+
+    /// Every action a shortcut can be given, as (id, label): the fixed ones, then one per profile.
+    pub fn actions(&self) -> Vec<(String, String)> {
+        let fixed = keys::ACTIONS.iter().map(|a| (a.0.to_string(), a.1.to_string()));
+        fixed.chain(self.profiles.iter().map(|p| (format!("profile:{}", p.id), p.name.clone()))).collect()
+    }
+
+    /// Set or clear the shortcut of an action. Returns the action that lost this combination to it.
+    pub fn bind(&mut self, action: &str, key: Option<Hotkey>) -> Option<String> {
+        self.keys.remove(action);
+        let key = key?;
+        let loser = self.keys.iter().find(|k| *k.1 == key).map(|k| k.0.clone());
+        if let Some(l) = &loser { self.keys.remove(l); }
+        self.keys.insert(action.into(), key);
+        loser
+    }
+    pub fn reset_keys(&mut self) { self.keys = default_keys() }
+
+    /// Switch to a profile, remembering the one before.
+    pub fn choose(&mut self, id: &str) {
+        if self.profile != id { self.last_profile = std::mem::replace(&mut self.profile, id.into()) }
     }
 
     pub fn to_text(&self) -> String {
@@ -241,6 +278,12 @@ impl Config {
             let o = self.offsets[i];
             if o != Offset::default() {
                 let _ = writeln!(s, "offset{}={} {} {}", i + 1, o.degrees, o.lo, o.hi);
+            }
+        }
+        for (action, _) in self.actions() {
+            let key = self.keys.get(&action);
+            if key.copied() != keys::default_for(&action) {
+                let _ = writeln!(s, "key.{action}={}", key.map_or("none".into(), Hotkey::text));
             }
         }
         for p in self.profiles.iter().filter(|p| !p.is_stock()) {
@@ -280,6 +323,7 @@ impl Config {
         let mut icon_levels = vec![];
         let mut man_exit = None;
         let mut offsets: Vec<(usize, Vec<i32>)> = vec![];
+        let mut hk: Vec<(String, Hotkey)> = vec![];
         for line in text.lines().map(str::trim_start) {
             if line.starts_with(['/', '#', ';']) {
                 continue;
@@ -313,6 +357,9 @@ impl Config {
                 "log2csv" => self.log_csv = on(false),
                 "iconcolorfan" => self.tray_by_fan = on(false),
                 "hotkeys" => self.hotkeys = on(false),
+                "hk_bios" | "hk_smart" | "hk_manual" | "hk_sm1" | "hk_sm2" | "hk_tg_bs" | "hk_tg_bm" | "hk_tg_ms" | "hk_tg_12" => {
+                    if let Some(key) = keys::parse_legacy(v) { hk.push((k, key)) }
+                }
                 "ignoresensors" => self.ignore = clean(v, 200),
                 "fanbeep" => if let [f, d, ..] = n[..] {
                     self.beep = f > 0 && d > 0;
@@ -340,7 +387,8 @@ impl Config {
             }
         }
         let mut added = 0;
-        for (name, levels) in [(n1, l1), (n2, l2)] {
+        let mut ids = [String::new(), String::new()];
+        for (slot, (name, levels)) in [(n1, l1), (n2, l2)].into_iter().enumerate() {
             let mut points: Vec<Point> = levels.iter().filter_map(|n| match n[..] {
                 [t, l, ref rest @ ..] if t >= 0 => Some(Point {
                     temp: abs(t).clamp(0, 127),
@@ -353,9 +401,25 @@ impl Config {
             if points.is_empty() { continue }
             normalise(&mut points);
             let id = self.new_id();
-            if added == 0 { self.profile = id.clone() }
+            if added == 0 { self.choose(&id) } else { self.last_profile = id.clone() }
+            ids[slot] = id.clone();
             self.profiles.push(Profile { id, name, icon: "sliders".into(), points });
             added += 1;
+        }
+        // These shortcuts were on whenever they were present, whatever "Hotkeys" said.
+        self.hotkeys |= !hk.is_empty();
+        for (name, key) in hk {
+            let action = match name.as_str() {
+                "hk_bios" => "firmware".into(),
+                "hk_smart" => "profile".into(),
+                "hk_manual" => "manual".into(),
+                "hk_tg_bs" => "firmware-profile".into(),
+                "hk_tg_bm" => "firmware-manual".into(),
+                "hk_tg_ms" => "manual-profile".into(),
+                "hk_tg_12" => "last".into(),
+                _ => format!("profile:{}", ids[(name == "hk_sm2") as usize]),
+            };
+            self.bind(&action, Some(key));
         }
         self.sanitise();
         added
@@ -394,6 +458,37 @@ mod tests {
             points: vec![Point { temp: 50, level: 1, up: 2, down: 3 }, pt(80, AUTO)] });
         c.profile = "custom1".into();
         assert_eq!(Config::parse(&c.to_text()), c);
+    }
+    #[test]
+    fn shortcuts_are_saved_and_exclusive() {
+        let key = |s| Hotkey::parse(s);
+        let mut c = Config::default();
+        assert!(!c.to_text().contains("key."));
+        assert_eq!(c.bind("next", key("Ctrl+Shift+B")).as_deref(), Some("firmware"));
+        c.bind("profile:balanced", key("Ctrl+Shift+2")); // swap two defaults
+        c.bind("profile:silent", key("Ctrl+Shift+1"));
+        c.bind("manual", None);
+        c.profiles.push(Profile { id: "custom1".into(), name: "x".into(), icon: "moon".into(), points: vec![pt(50, 1)] });
+        c.bind("profile:custom1", key("F9"));
+        let d = Config::parse(&c.to_text());
+        assert_eq!(d, c);
+        assert_eq!((d.keys.get("manual"), d.keys.get("firmware")), (None, None));
+        // Shortcuts of profiles that no longer exist go away.
+        c.profiles.pop();
+        c.sanitise();
+        assert!(!c.keys.contains_key("profile:custom1"));
+        c.reset_keys();
+        assert!(!c.to_text().contains("key."));
+    }
+    #[test]
+    fn imports_legacy_shortcuts() {
+        let mut c = Config::default();
+        c.import_legacy("Level=50 0\nLevel=60 7\nLevel2=55 0\nLevel2=65 7\nHK_BIOS=3 F5\nHK_SM2=6 1\nHK_TG_12=3 X // swap\nHK_TG_BS=0 A");
+        assert!(c.hotkeys);
+        let got = |a: &str| c.keys.get(a).map(Hotkey::text).unwrap_or_default();
+        assert_eq!([got("firmware"), got("profile:custom2"), got("last"), got("firmware-profile"), got("profile:balanced")],
+            ["Ctrl+Alt+F5", "Ctrl+Shift+1", "Ctrl+Alt+X", "", ""]);
+        assert_eq!((c.profile.as_str(), c.last_profile.as_str()), ("custom1", "custom2"));
     }
     #[test]
     fn stock_profiles_are_sane() {

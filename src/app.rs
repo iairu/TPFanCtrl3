@@ -45,6 +45,7 @@ struct App {
     lid_closed: bool,
     suspended: bool,
     tracking: bool,
+    hotkeys: Vec<String>, // action of each registered id, counting from 1
     pipe: Arc<Mutex<String>>,
     started: Instant,
     painted: bool,
@@ -144,19 +145,18 @@ pub fn run(args: &[String]) {
         let _ = ENGINE.set(Mutex::new(engine.clone()));
         let pipe = Arc::new(Mutex::new(String::new()));
         if cfg.status_pipe && !demo { serve_status(pipe.clone()) }
-        let hotkeys = cfg.hotkeys;
         let mut ui = Ui::new(cfg, basic, demo);
         if demo { ui.startup = Some(false) }
         APP.with(|a| *a.borrow_mut() = Some(App {
             ui, engine, canvas: None, tray: None, alarms: 0, fallbacks: 0, demo, lid_closed: false, suspended: false,
-            tracking: false, pipe, started, painted: false,
+            tracking: false, hotkeys: vec![], pipe, started, painted: false,
         }));
 
         if !hidden { ShowWindow(hwnd, SW_SHOWNORMAL); UpdateWindow(hwnd); }
         // Everything below may be slow, so it comes after the first frame.
         ChangeWindowMessageFilterEx(hwnd, *TASKBAR_CREATED.get().unwrap(), MSGFLT_ALLOW, null_mut());
         update_tray(hwnd);
-        if hotkeys { register_hotkeys(hwnd, true) }
+        register_hotkeys(hwnd);
         RegisterPowerSettingNotification(hwnd, &LID, DEVICE_NOTIFY_WINDOW_HANDLE);
         let h = hwnd as isize;
         if !demo {
@@ -381,24 +381,33 @@ fn act(hwnd: HWND, a: A) {
     flush(hwnd);
 }
 
-unsafe fn register_hotkeys(hwnd: HWND, on: bool) {
-    let keys = [VK_B, VK_S, VK_M].into_iter().chain(VK_1..=VK_9);
-    let mut taken = 0;
-    for (i, k) in keys.enumerate() {
-        unsafe {
-            UnregisterHotKey(hwnd, i as i32 + 1);
-            if on && RegisterHotKey(hwnd, i as i32 + 1, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, k as u32) == 0 { taken += 1 }
+/// Bring the registered shortcuts in line with the settings. Paused while one is being recorded.
+unsafe fn register_hotkeys(hwnd: HWND) {
+    with(|a| unsafe {
+        for i in 0..a.hotkeys.len() { UnregisterHotKey(hwnd, i as i32 + 1); }
+        a.hotkeys.clear();
+        if a.ui.capturing() || !a.ui.cfg.hotkeys { return }
+        let mut refused = vec![];
+        for (action, h) in &a.ui.cfg.keys {
+            a.hotkeys.push(action.clone());
+            if RegisterHotKey(hwnd, a.hotkeys.len() as i32, h.mods as u32 | MOD_NOREPEAT, h.vk as u32) == 0 { refused.push(action.clone()) }
         }
-    }
-    if taken > 0 { with(|a| a.engine.note(format!("{taken} hotkeys are in use by another program."))); }
+        if !refused.is_empty() && refused != a.ui.refused {
+            let list: Vec<_> = refused.iter().map(|r| sys::hotkey_text(a.ui.cfg.keys[r])).collect();
+            a.engine.note(format!("In use by another program: {}", list.join(", ")));
+        }
+        a.ui.refused = refused;
+    });
 }
 
-fn hotkey(hwnd: HWND, id: usize) {
-    match id {
-        1 => act(hwnd, A::Mode(MODE_FIRMWARE)),
-        2 => act(hwnd, A::Mode(MODE_PROFILE)),
-        3 => act(hwnd, A::Mode(MODE_MANUAL)),
-        _ => { with(|a| a.ui.cfg.mode = MODE_PROFILE); act(hwnd, A::Profile(id - 4)) }
+fn modifiers() -> u8 {
+    let held = |k: u16| unsafe { GetKeyState(k as i32) } < 0;
+    [(VK_MENU, 1), (VK_CONTROL, 2), (VK_SHIFT, 4), (VK_LWIN, 8), (VK_RWIN, 8)].into_iter().filter(|k| held(k.0)).fold(0, |m, k| m | k.1)
+}
+
+unsafe fn toggle_window(hwnd: HWND) {
+    unsafe {
+        if IsWindowVisible(hwnd) != 0 && IsIconic(hwnd) == 0 && GetForegroundWindow() == hwnd { ShowWindow(hwnd, SW_HIDE); } else { show(hwnd) }
     }
 }
 
@@ -436,7 +445,8 @@ unsafe fn command(hwnd: HWND, c: Cmd) {
             Cmd::Minimize => { ShowWindow(hwnd, SW_MINIMIZE); }
             Cmd::Close => { PostMessageW(hwnd, WM_CLOSE, 0, 0); }
             Cmd::OnTop(on) => { SetWindowPos(hwnd, if on { HWND_TOPMOST } else { HWND_NOTOPMOST }, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); }
-            Cmd::Hotkeys => { let on = with(|a| a.ui.cfg.hotkeys).unwrap_or(false); register_hotkeys(hwnd, on) }
+            Cmd::Hotkeys => register_hotkeys(hwnd),
+            Cmd::ToggleWindow => toggle_window(hwnd),
             Cmd::Driver => explorer("https://pawnio.eu"),
             Cmd::Folder => explorer(&format!("\"{}\"", sys::data_dir().display())),
             Cmd::Startup(on) => {
@@ -636,9 +646,20 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 with(|a| a.ui.wheel(x, y, (wp >> 16) as i16 as f32 / 120.0));
                 flush(hwnd);
             }
+            WM_KEYDOWN | WM_SYSKEYDOWN | WM_KEYUP | WM_SYSKEYUP if with(|a| a.ui.capturing()) == Some(true) => {
+                let down = matches!(msg, WM_KEYDOWN | WM_SYSKEYDOWN);
+                with(|a| a.ui.record(wp as u32, modifiers(), down));
+                flush(hwnd);
+            }
+            // The rest of an Alt combination that was just recorded must not open the system menu.
+            WM_SYSCHAR | WM_SYSKEYUP if with(|a| a.ui.shortcuts.is_some()) == Some(true) => {}
+            WM_KILLFOCUS => { if with(|a| { let c = a.ui.capturing(); a.ui.stop_capture(); c }) == Some(true) { flush(hwnd) } }
             WM_KEYDOWN => { if with(|a| a.ui.key(wp as u32)) == Some(true) { flush(hwnd) } }
             WM_CHAR => { with(|a| a.ui.digit(char::from_u32(wp as u32).unwrap_or(' '))); flush(hwnd) }
-            WM_HOTKEY => hotkey(hwnd, wp),
+            WM_HOTKEY => {
+                with(|a| if let Some(action) = a.hotkeys.get(wp.wrapping_sub(1)).cloned() { a.ui.run(&action) });
+                flush(hwnd);
+            }
 
             WM_CTLCOLOREDIT => {
                 SetTextColor(wp as HDC, 0xE8E6E4);
@@ -671,7 +692,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             WM_REMOTE => if wp == 1 { quit(hwnd, false) } else { show(hwnd) },
             WM_TRAY => match lp as u32 {
                 WM_LBUTTONUP => {
-                    if IsWindowVisible(hwnd) != 0 && IsIconic(hwnd) == 0 && GetForegroundWindow() == hwnd { ShowWindow(hwnd, SW_HIDE); } else { show(hwnd) }
+                    toggle_window(hwnd);
                 }
                 WM_RBUTTONUP | WM_CONTEXTMENU => tray_menu(hwnd),
                 _ => {}

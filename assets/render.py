@@ -105,3 +105,5 @@ art(493, 312, dialog, "dialog.bmp")
 art(493, 58, banner, "banner.bmp")
 art(176, 104, layout(False), "layout-pro.bmp")
 art(176, 104, layout(True), "layout-basic.bmp")
+
+icon(512).save(os.path.join(HERE, "..", "docs", "logo.png"), optimize=True)
