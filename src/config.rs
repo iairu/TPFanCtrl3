@@ -510,7 +510,7 @@ mod tests {
     }
     #[test]
     fn imports_shipped_legacy_ini() {
-        let ini = String::from_utf8_lossy(include_bytes!("../fancontrol/TPFanControl.ini")).into_owned();
+        let ini = String::from_utf8_lossy(include_bytes!("../tests/TPFanControl.ini")).into_owned();
         let mut c = Config::default();
         assert_eq!(c.import_legacy(&ini), 1);
         let p = c.active();

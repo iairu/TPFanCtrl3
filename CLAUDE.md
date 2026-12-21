@@ -1,6 +1,6 @@
 # TPFanCtrl3
 
-Rust port in `src/`; `fancontrol/` and `archive/` are the old C++ program, for reference only.
+Rust port in `src/`. The old C++ program was removed after 3.1.0; for reference, see `fancontrol/` in the tag `v3.1.0`.
 
 - Every time the user asks for a new zipped MSI: run `packaging/build.py --bump` (patch by default, or `--bump minor|major`),
   send `dist/TPFanCtrl3-<version>.zip`, and commit the version change. Windows only upgrades in place if the version goes up.

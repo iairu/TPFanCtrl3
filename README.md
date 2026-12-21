@@ -152,7 +152,7 @@ packaging/build.py --bump        # next version, then dist/TPFanCtrl3-<version>.
 The build script runs on Linux and needs the Rust target `i686-pc-windows-gnu`, `gcc-mingw-w64-i686`, `wixl`, `msitools`
 and the Python package `olefile`. The program is in `src/`, the installer in `packaging/`, and `assets/render.py` draws the logo and installer art.
 
-The original C++ program is still in `fancontrol/`, with its [own documentation](docs/TPFanCtrl2.md).
+The C++ predecessor lives on in [TPFanCtrl2](https://github.com/Shuzhengz/TPFanCtrl2); a copy of its documentation is [kept here](docs/TPFanCtrl2.md).
 
 ## Contributing
 
