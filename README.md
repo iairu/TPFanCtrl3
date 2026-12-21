@@ -4,7 +4,7 @@
 
 # TPFanCtrl3
 
-**Fast, native fan control for business laptops on Windows.**
+**Fast, native fan control for business laptops on Windows.** The successor of TPFanCtrl2!
 
 <img src="docs/professional.png" alt="Professional mode: fan curve, profiles, sensors, history and settings on one page" width="860">
 
