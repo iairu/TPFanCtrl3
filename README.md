@@ -1,3 +1,30 @@
+# TPFanCtrl3
+
+A fast, native fan controller for supported business laptops on Windows 10/11, rewritten in Rust from TPFanCtrl2.
+The original C++ program is kept in `fancontrol/` and described [further down](#tpfanctrl2-).
+
+- One dense page for professionals, or a basic layout with several pages (chosen in setup, switchable in settings)
+- Eight ready-made profiles with icons, plus your own based on templates; curves are edited by mouse, wheel or keyboard
+- Two fans, up to 12 sensors, history, event log, tray icon, optional launch at startup, `TPFanControl.ini` import
+- The fan goes back to the firmware on exit, sleep, closed lid, failed readings and critical temperature
+
+It reaches the embedded controller through the signed [PawnIO](https://pawnio.eu) driver, which is installed separately,
+or through TVicPort if that is already present. On hardware it does not recognise it only monitors
+(`force=1` in `%ProgramData%\TPFanCtrl3\config.ini` overrides this at your own risk).
+
+### Building
+
+```
+cargo test                      # logic tests, on any system
+packaging/build.py --bump       # next version -> dist/TPFanCtrl3-<version>.zip with the installer
+```
+
+The build script runs on Linux and needs the Rust target `i686-pc-windows-gnu`, `gcc-mingw-w64-i686`, `wixl` and `msitools`.
+`TPFanCtrl3.exe --demo` runs with a simulated machine. The installer accepts `INSTALLDIR`, `LAYOUT=pro|basic`,
+`STARTUP=0|1` and `DESKTOPSHORTCUT=1` for silent installation (`msiexec /i ... /qn`).
+
+---
+
 # TPFanCtrl2 <img src="https://raw.githubusercontent.com/Shuzhengz/TPFanCtrl2/main/fancontrol/res/app.ico" alt = "App Icon" width = "30"/>
 
 ThinkPad Fan Control 2, a fan control utility for ThinkPad users running Windows 10/11

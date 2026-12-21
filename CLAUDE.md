@@ -1,0 +1,12 @@
+# TPFanCtrl3
+
+Rust port in `src/`; `fancontrol/` and `archive/` are the old C++ program, for reference only.
+
+- Every time the user asks for a new zipped MSI: run `packaging/build.py --bump` (patch by default, or `--bump minor|major`),
+  send `dist/TPFanCtrl3-<version>.zip`, and commit the version change. Windows only upgrades in place if the version goes up.
+- Never change `UPGRADE_CODE` or the component GUIDs in `packaging/build.py`.
+- The interface and installer must not mention the laptop brand or its maker. Palette: black/dark grey, slivers of silver and red.
+- Keep the target 32-bit (`i686-pc-windows-gnu`) and the start fast: no GUI toolkit, slow work after the first frame.
+- Safety rule: any exit or failure path returns the fan to the firmware.
+- `HKLM\Software\TPFanCtrl3` values `Layout` and `Startup` are shared by the program and the installer.
+- `cargo test` covers the logic; `--demo` shows the interface without hardware (also under Wine).

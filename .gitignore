@@ -39,3 +39,7 @@
 ## Debugging folder
 *Debug/
 *release/
+
+# Rust version
+/target/
+/dist/
