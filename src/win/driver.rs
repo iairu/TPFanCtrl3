@@ -2,7 +2,7 @@
 //! TVicPort (the legacy driver the C++ versions relied on).
 
 use crate::config::Config;
-use crate::ec::{ACPI, Ec, PortIo, Res, WINDOW};
+use crate::ec::{ACPI, Ec, Fan, PortIo, Res, WINDOW};
 use crate::engine::OpenError;
 use crate::sys::{app_dir, wide};
 use std::ffi::c_void;
@@ -148,18 +148,18 @@ impl Drop for TVicPort {
     fn drop(&mut self) { unsafe { (self.close)(); FreeLibrary(self.dll); } }
 }
 
-pub fn open(cfg: &Config) -> Result<Ec, OpenError> {
+pub fn open(cfg: &Config) -> Result<Box<dyn Fan>, OpenError> {
     let mut why = vec![];
     if cfg.driver != "tvicport" {
         match PawnIo::open() {
-            Ok(Some(p)) => return Ok(Ec::new(Box::new(p))),
+            Ok(Some(p)) => return Ok(Box::new(Ec::new(Box::new(p)))),
             Ok(None) => why.push("PawnIO driver is not installed".to_string()),
             Err(e) => why.push(format!("PawnIO: {e}")),
         }
     }
     if cfg.driver != "pawnio" {
         match TVicPort::open() {
-            Ok(Some(p)) => return Ok(Ec::new(Box::new(p))),
+            Ok(Some(p)) => return Ok(Box::new(Ec::new(Box::new(p)))),
             Ok(None) => {}
             Err(e) => why.push(format!("TVicPort: {e}")),
         }

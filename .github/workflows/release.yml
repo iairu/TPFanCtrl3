@@ -1,0 +1,113 @@
+name: Release
+
+# Every push to main is tested, built and released as a new version. Pull requests are only tested and built.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One release at a time, never cut off halfway. Of several waiting pushes only the newest runs; it contains the others.
+concurrency:
+  group: release-${{ github.ref }}
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # with all tags: the version must be higher than the last release
+      - id: version
+        run: echo "version=$(python3 packaging/version.py release)" | tee -a "$GITHUB_OUTPUT"
+
+  windows:
+    needs: version
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-i686 wixl msitools python3-olefile
+          rustup toolchain install stable --profile minimal --target i686-pc-windows-gnu
+          rustup default stable
+      - run: python3 packaging/version.py ${{ needs.version.outputs.version }}
+      - name: Test and build the installer
+        run: /usr/bin/python3 packaging/build.py
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: |
+            dist/*.msi
+            dist/*.zip
+          if-no-files-found: error
+
+  linux:
+    needs: version
+    runs-on: ubuntu-24.04
+    # An older system on purpose: the program then also runs on distributions with an older C library.
+    container: ubuntu:22.04
+    steps:
+      - name: Install tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl gcc libc6-dev git python3 squashfs-tools \
+            libx11-xcb1 libxcb-xkb1 libxkbcommon0 libxkbcommon-x11-0 libxrender1 libxfixes3 libxcursor1 libxext6 libxi6
+          curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - uses: actions/checkout@v7
+      - run: python3 packaging/version.py ${{ needs.version.outputs.version }}
+      - name: Test
+        run: cargo test --locked
+      - name: Build the AppImage
+        run: python3 packaging/appimage.py
+      - name: Start it once
+        run: test "$(dist/*.AppImage --appimage-extract-and-run --version)" = "TPFanCtrl3 ${{ needs.version.outputs.version }}"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux
+          path: dist/*.AppImage
+          if-no-files-found: error
+
+  release:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: [version, windows, linux]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      # The tag holds exactly what was built. If the version had to be raised, that commit is only on the tag, not on main.
+      - name: Tag
+        run: |
+          python3 packaging/version.py "$VERSION"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git diff --quiet || git commit -am "Release $VERSION"
+          git tag "v$VERSION"
+          git push origin "v$VERSION"
+      - name: Release
+        run: |
+          (cd dist && sha256sum * > SHA256SUMS.txt)
+          cat > notes.md <<END
+          | System | Download |
+          | --- | --- |
+          | Windows 10, 11 | \`TPFanCtrl3-$VERSION.zip\`, or the \`.msi\` inside it. It installs over an older version. |
+          | Linux, x86-64 | \`TPFanCtrl3-$VERSION-x86_64.AppImage\`. Make it executable and start it. |
+
+          See [Install](https://github.com/$GITHUB_REPOSITORY#install) for what each system needs.
+          END
+          gh release create "v$VERSION" dist/* --verify-tag --title "TPFanCtrl3 $VERSION" --notes-file notes.md --generate-notes

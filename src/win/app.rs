@@ -1,10 +1,12 @@
 //! Window, tray icon, hotkeys, power events and the glue between UI and engine.
 
 use crate::config::*;
+use crate::common::{self, Face, WAIT, alarm_text};
 use crate::curve::label;
-use crate::ec::{Ec, Sim};
-use crate::engine::{self, Handle, Host, Link, OpenError, Snapshot};
-use crate::gfx::{Align, Canvas, blit, r};
+use crate::ec::{Ec, Fan, Sim};
+use crate::engine::{self, Handle, Host, OpenError, Snapshot};
+use crate::gfx::Canvas;
+use super::surface::blit;
 use crate::sys::{self, NAME, wide};
 use crate::ui::{A, Cmd, Ui};
 use std::cell::{Cell, RefCell};
@@ -32,7 +34,6 @@ const WM_TRAY: u32 = WM_APP + 2;
 const WM_STARTUP: u32 = WM_APP + 3; // wparam: is the logon task installed?
 const WM_REMOTE: u32 = WM_APP + 4; // wparam: 1 quit, 0 show
 const TIMER_SAVE: usize = 1;
-const WAIT: Duration = Duration::from_secs(6);
 
 struct App {
     ui: Ui,
@@ -70,8 +71,8 @@ fn with<T>(f: impl FnOnce(&mut App) -> T) -> Option<T> {
 struct WinHost { hwnd: isize, demo: bool, known: bool }
 
 impl Host for WinHost {
-    fn open(&mut self, cfg: &Config) -> Result<Ec, OpenError> {
-        if self.demo { Ok(Ec::new(Box::new(Sim::new()))) } else { crate::driver::open(cfg) }
+    fn open(&mut self, cfg: &Config) -> Result<Box<dyn Fan>, OpenError> {
+        if self.demo { Ok(Box::new(Ec::new(Box::new(Sim::new())))) } else { super::driver::open(cfg) }
     }
     fn recognised(&self) -> bool { self.known }
     fn changed(&self) {
@@ -79,19 +80,7 @@ impl Host for WinHost {
     }
     fn beep(&self, f: i32, ms: i32) { unsafe { Beep(f as u32, ms as u32) }; }
     fn time(&self) -> String { sys::local_time() }
-    fn append(&self, file: &str, line: &str) {
-        if self.demo { return }
-        let path = sys::data_dir().join(file);
-        let size = std::fs::metadata(&path).map_or(0, |m| m.len());
-        if size > 5 << 20 { let _ = std::fs::rename(&path, path.with_extension("old")); }
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
-            use std::io::Write;
-            if size == 0 {
-                let _ = write!(f, "{} {}\r\n", sys::local_date(), if file.ends_with("csv") { "time;s1..s12;fan1;fan2;register;max" } else { sys::VERSION });
-            }
-            let _ = f.write_all(line.as_bytes());
-        }
-    }
+    fn append(&self, file: &str, line: &str) { if !self.demo { common::append(file, line) } }
 }
 
 // ---- start-up ------------------------------------------------------------------------------
@@ -102,20 +91,12 @@ pub fn run(args: &[String]) {
     let demo = has("--demo");
     if !demo && sys::claim_instance(!has("--minimized")).is_none() { return }
 
-    let file = sys::data_dir().join("config.ini");
-    let cfg = if demo { Config::default() } else { std::fs::read(&file).map(|b| Config::parse(&String::from_utf8_lossy(&b))).unwrap_or_default() };
+    let cfg = if demo { Config::default() } else { common::load() };
     let basic = if has("--basic") { true } else if has("--pro") { false } else { sys::basic_layout() };
     let hidden = has("--minimized") || cfg.start_minimized;
     sys::set_priority(cfg.priority);
 
-    std::panic::set_hook(Box::new(|info| {
-        use std::io::Write;
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(sys::data_dir().join("crash.log")) {
-            let _ = writeln!(f, "{} {} v{}: {info}", sys::local_date(), sys::local_time(), sys::VERSION);
-        }
-        // The engine thread recovers by itself; for any other thread, have it return the fan.
-        if std::thread::current().name() == Some("main") && let Some(e) = ENGINE.get().and_then(|e| e.try_lock().ok()) { e.quit(WAIT); }
-    }));
+    common::on_panic(&ENGINE);
 
     unsafe {
         let hinst = GetModuleHandleW(null());
@@ -253,17 +234,13 @@ fn status_line(cfg: &Config, s: &Snapshot) -> String {
 
 // ---- tray ----------------------------------------------------------------------------------
 
-unsafe fn tray_icon(text: &str, colour: u32) -> HICON {
+unsafe fn tray_icon(face: &Face) -> HICON {
     unsafe {
         let n = GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForSystem());
-        let mut c = Canvas::new(n, n, n as f32 / 16.0);
-        c.fill(r(0.0, 0.0, 16.0, 16.0), colour);
-        let ink = if colour & 0xFF00 > 0x9000 { 0xFF0C0D0E } else { 0xFFFFFFFF };
-        c.text(r(-3.0, -0.5, 22.0, 16.0), text, if text.len() > 2 { 9.0 } else { 12.0 }, true, ink, Align::Center);
-        c.make_opaque();
+        let c = face.draw(n);
         let mask = CreateBitmap(n, n, 1, 1, vec![0u8; (n * n) as usize].as_ptr().cast());
         // A bitmap cannot be read while selected into a DC, so hand over a copy.
-        let colour = CopyImage(c.bitmap(), IMAGE_BITMAP, 0, 0, LR_CREATEDIBSECTION) as HBITMAP;
+        let colour = CopyImage(c.surface.bitmap(), IMAGE_BITMAP, 0, 0, LR_CREATEDIBSECTION) as HBITMAP;
         let icon = CreateIconIndirect(&ICONINFO { fIcon: 1, xHotspot: 0, yHotspot: 0, hbmMask: mask, hbmColor: colour });
         DeleteObject(mask);
         DeleteObject(colour);
@@ -279,46 +256,22 @@ fn fixed<const N: usize>(s: &str) -> [u16; N] {
 }
 
 unsafe fn update_tray(hwnd: HWND) {
-    let Some((text, colour, tip, alarm, fresh)) = with(|a| {
+    let Some((face, alarm, fresh)) = with(|a| {
         let s = a.engine.snapshot().clone();
-        let c = &a.ui.cfg;
-        let text = if s.live() { a.ui.temp(s.max_temp).trim_end_matches('°').to_string() } else { "–".into() };
-        let colour = match s.max_temp {
-            _ if !s.live() => 0xFF3A3D42,
-            _ if s.critical => crate::ui::RED,
-            _ if c.tray_by_fan => {
-                let k = 0x20 + (s.status.rpm[0].unwrap_or(0) as u32 / 1000).min(6) * 0x1C;
-                0xFF000000 | k << 16 | k << 8 | k
-            }
-            t if t >= c.warn3 => crate::ui::RED,
-            t if t >= c.warn2 => 0xFFB8761C,
-            t if t >= c.warn1 => 0xFF6B5B2A,
-            _ => if s.mode == MODE_FIRMWARE { 0xFF55595F } else { 0xFF212326 },
-        };
-        let mode = match s.mode {
-            _ if s.critical => "critical override".to_string(),
-            MODE_FIRMWARE => "firmware control".into(),
-            MODE_MANUAL => "manual".into(),
-            _ => c.active().name.clone(),
-        };
-        let tip = match s.link {
-            Link::Ok { .. } => format!("{NAME}\n{} · level {} · {} rpm\n{mode}", a.ui.temp(s.max_temp), label(s.status.fan_reg), s.status.rpm[0].unwrap_or(0)),
-            Link::NoDriver => format!("{NAME}\nNo driver"),
-            Link::Failing => format!("{NAME}\nEC not responding"),
-            Link::Starting => NAME.into(),
-        };
+        let face = Face::of(&a.ui, &s);
         let alarm = s.alarms > a.alarms;
         a.alarms = s.alarms;
-        let fresh = a.tray.replace((text.clone(), colour)).is_none_or(|t| t != (text.clone(), colour));
-        (text, colour, tip, alarm.then(|| format!("{} reached. The firmware controls the fan until it cools down.", a.ui.temp(s.max_temp))), fresh)
+        let fresh = a.tray.replace((face.text.clone(), face.colour)).is_none_or(|t| t != (face.text.clone(), face.colour));
+        let alarm = alarm.then(|| alarm_text(&a.ui, &s));
+        (face, alarm, fresh)
     }) else { return };
     unsafe {
         let mut d: NOTIFYICONDATAW = std::mem::zeroed();
         d.cbSize = size_of::<NOTIFYICONDATAW>() as u32;
         (d.hWnd, d.uID, d.uCallbackMessage) = (hwnd, 1, WM_TRAY);
         d.uFlags = NIF_MESSAGE | NIF_TIP;
-        d.szTip = fixed(&tip);
-        if fresh { d.uFlags |= NIF_ICON; d.hIcon = tray_icon(&text, colour) }
+        d.szTip = fixed(&format!("{NAME}\n{}", face.tip));
+        if fresh { d.uFlags |= NIF_ICON; d.hIcon = tray_icon(&face) }
         if let Some(t) = alarm {
             d.uFlags |= NIF_INFO;
             d.dwInfoFlags = NIIF_WARNING;
@@ -326,7 +279,7 @@ unsafe fn update_tray(hwnd: HWND) {
             d.szInfo = fixed(&t);
         }
         if Shell_NotifyIconW(NIM_MODIFY, &d) == 0 {
-            if d.hIcon.is_null() { d.uFlags |= NIF_ICON; d.hIcon = tray_icon(&text, colour) }
+            if d.hIcon.is_null() { d.uFlags |= NIF_ICON; d.hIcon = tray_icon(&face) }
             Shell_NotifyIconW(NIM_ADD, &d);
         }
         if !d.hIcon.is_null() { DestroyIcon(d.hIcon); }
@@ -411,17 +364,7 @@ unsafe fn toggle_window(hwnd: HWND) {
     }
 }
 
-fn save() {
-    with(|a| {
-        if a.demo { return }
-        let file = sys::data_dir().join("config.ini");
-        let tmp = file.with_extension("tmp");
-        // Write then rename, so a crash or power loss cannot leave half a file.
-        if let Err(e) = std::fs::write(&tmp, a.ui.cfg.to_text()).and_then(|_| std::fs::rename(&tmp, &file)) {
-            a.engine.note(format!("Could not save settings: {e}"));
-        }
-    });
-}
+fn save() { with(|a| if !a.demo { common::save(&a.ui.cfg, &a.engine) }); }
 
 /// Pass changes on after UI input: config to the engine, commands to the window system.
 fn flush(hwnd: HWND) {
@@ -491,16 +434,7 @@ unsafe fn import(hwnd: HWND) {
     if !picked { return }
     let end = path.iter().position(|c| *c == 0).unwrap_or(0);
     let file = String::from_utf16_lossy(&path[..end]);
-    with(|a| match std::fs::read(&file) {
-        Ok(b) => {
-            let n = a.ui.cfg.import_legacy(&String::from_utf8_lossy(&b));
-            a.ui.dirty = true;
-            let (on_top, engine) = (a.ui.cfg.on_top, a.engine.clone());
-            a.ui.cmds.extend([Cmd::OnTop(on_top), Cmd::Hotkeys]);
-            engine.note(format!("Imported settings and {n} profile(s)."));
-        }
-        Err(e) => a.engine.note(format!("Import failed: {e}")),
-    });
+    with(|a| common::import(&mut a.ui, &a.engine, std::path::Path::new(&file)));
     flush(hwnd);
 }
 
@@ -546,7 +480,7 @@ fn paint(hwnd: HWND, dc: HDC) {
             GdiFlush();
             a.engine.note(format!("Window ready in {} ms.", a.started.elapsed().as_millis()));
         }
-        a.ui.modal.is_some().then(|| (a.ui.edit_rect, scale, c.font(13.0, false)))
+        a.ui.modal.is_some().then(|| (a.ui.edit_rect, scale, c.surface.font(13.0 * scale, false)))
     }).flatten();
     if let Some((q, k, font)) = edit {
         unsafe {

@@ -107,3 +107,4 @@ art(176, 104, layout(False), "layout-pro.bmp")
 art(176, 104, layout(True), "layout-basic.bmp")
 
 icon(512).save(os.path.join(HERE, "..", "docs", "logo.png"), optimize=True)
+icon(256).save(os.path.join(HERE, "icon.png"), optimize=True)  # Linux: window and AppImage

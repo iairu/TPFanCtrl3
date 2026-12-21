@@ -1,12 +1,8 @@
-//! Drawing surface: a DIB section shared by tiny-skia (anti-aliased shapes) and GDI (text).
+//! Drawing: anti-aliased shapes by tiny-skia on a pixel surface that the platform provides, along with its text.
 //! No GPU or toolkit start-up cost, so the first frame is on screen within milliseconds.
 
-use crate::sys::wide;
-use std::collections::HashMap;
-use std::ptr::null_mut;
+pub use crate::platform::surface::Surface;
 use tiny_skia::*;
-use windows_sys::Win32::Foundation::*;
-use windows_sys::Win32::Graphics::Gdi::*;
 
 /// Rectangle in logical (96 dpi) units.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
@@ -31,44 +27,22 @@ pub struct Canvas {
     pub w: i32,
     pub h: i32,
     pub scale: f32,
-    pub dc: HDC,
-    bmp: HBITMAP,
-    old: HGDIOBJ,
-    bits: *mut u8,
-    fonts: HashMap<(i32, bool), HFONT>,
-    text_pending: bool,
+    /// Holds BGRA pixels, top row first.
+    pub surface: Surface,
 }
 
 fn rgba(c: u32) -> Color {
-    // Red and blue are swapped because the DIB is BGRA.
+    // Red and blue are swapped because the surface is BGRA.
     Color::from_rgba8(c as u8, (c >> 8) as u8, (c >> 16) as u8, (c >> 24) as u8)
 }
 
 impl Canvas {
     pub fn new(w: i32, h: i32, scale: f32) -> Canvas {
         let (w, h) = (w.max(1), h.max(1));
-        unsafe {
-            let dc = CreateCompatibleDC(null_mut());
-            let mut bi: BITMAPINFO = std::mem::zeroed();
-            bi.bmiHeader = BITMAPINFOHEADER {
-                biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32,
-                ..std::mem::zeroed()
-            };
-            let mut bits = null_mut();
-            let bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
-            assert!(!bmp.is_null() && !bits.is_null(), "out of memory for a {w}x{h} surface");
-            let old = SelectObject(dc, bmp);
-            SetBkMode(dc, TRANSPARENT as _);
-            Canvas { w, h, scale, dc, bmp, old, bits: bits.cast(), fonts: HashMap::new(), text_pending: false }
-        }
+        Canvas { w, h, scale, surface: Surface::new(w, h) }
     }
 
-    pub fn bitmap(&self) -> HBITMAP { self.bmp }
-
-    pub fn pixels(&mut self) -> &mut [u8] {
-        if std::mem::take(&mut self.text_pending) { unsafe { GdiFlush() }; }
-        unsafe { std::slice::from_raw_parts_mut(self.bits, (self.w * self.h * 4) as usize) }
-    }
+    pub fn pixels(&mut self) -> &mut [u8] { self.surface.pixels() }
 
     /// GDI clears alpha wherever it draws text; DWM and icons want opaque pixels.
     pub fn make_opaque(&mut self) { for p in self.pixels().chunks_exact_mut(4) { p[3] = 255 } }
@@ -160,44 +134,21 @@ impl Canvas {
         }
     }
 
-    pub fn font(&mut self, size: f32, bold: bool) -> HFONT {
-        let px = (size * self.scale).round() as i32;
-        *self.fonts.entry((px, bold)).or_insert_with(|| unsafe {
-            let face = wide(if bold { "Segoe UI Semibold" } else { "Segoe UI" });
-            CreateFontW(-px, 0, 0, 0, if bold { 600 } else { 400 }, 0, 0, 0, DEFAULT_CHARSET as _, OUT_DEFAULT_PRECIS as _,
-                CLIP_DEFAULT_PRECIS as _, CLEARTYPE_QUALITY as _, 0, face.as_ptr())
-        })
-    }
+    fn px_rect(&self, a: R) -> [i32; 4] { [a.x, a.y, a.x + a.w, a.y + a.h].map(|v| self.px(v) as i32) }
 
     /// One line of text, vertically centred, with an ellipsis if it does not fit.
     pub fn text(&mut self, a: R, s: &str, size: f32, bold: bool, c: u32, align: Align) {
-        let f = self.font(size, bold);
-        let mut rc = RECT { left: self.px(a.x) as i32, top: self.px(a.y - 3.0) as i32, right: self.px(a.x + a.w) as i32, bottom: self.px(a.y + a.h + 3.0) as i32 }; // room for descenders
-        let how = match align { Align::Left => DT_LEFT, Align::Center => DT_CENTER, Align::Right => DT_RIGHT };
-        let t: Vec<u16> = s.encode_utf16().collect();
-        if t.is_empty() { return }
-        unsafe {
-            SelectObject(self.dc, f);
-            SetTextColor(self.dc, (c & 0xFF) << 16 | c & 0xFF00 | c >> 16 & 0xFF);
-            DrawTextW(self.dc, t.as_ptr(), t.len() as i32, &mut rc, how | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
-        }
-        self.text_pending = true;
+        if s.is_empty() { return }
+        let rc = self.px_rect(a.inset(0.0, -3.0)); // room for descenders
+        self.surface.text(rc, s, size * self.scale, bold, c, align);
     }
 
-    pub fn measure(&mut self, s: &str, size: f32, bold: bool) -> f32 {
-        let f = self.font(size, bold);
-        let t: Vec<u16> = s.encode_utf16().collect();
-        let mut z = SIZE { cx: 0, cy: 0 };
-        unsafe { SelectObject(self.dc, f); GetTextExtentPoint32W(self.dc, t.as_ptr(), t.len() as i32, &mut z) };
-        z.cx as f32 / self.scale
-    }
+    pub fn measure(&mut self, s: &str, size: f32, bold: bool) -> f32 { self.surface.measure(s, size * self.scale, bold) / self.scale }
 
     /// Restrict text drawing; shapes are clipped by their callers.
     pub fn clip_text(&mut self, a: Option<R>) {
-        unsafe {
-            SelectClipRgn(self.dc, null_mut());
-            if let Some(a) = a { IntersectClipRect(self.dc, self.px(a.x) as i32, self.px(a.y) as i32, self.px(a.x + a.w) as i32, self.px(a.y + a.h) as i32); }
-        }
+        let rc = a.map(|a| self.px_rect(a));
+        self.surface.clip(rc);
     }
 }
 
@@ -206,16 +157,3 @@ fn paint(c: u32) -> Paint<'static> {
     p.set_color(rgba(c));
     p
 }
-
-impl Drop for Canvas {
-    fn drop(&mut self) {
-        unsafe {
-            for f in self.fonts.values() { DeleteObject(*f); }
-            SelectObject(self.dc, self.old);
-            DeleteObject(self.bmp);
-            DeleteDC(self.dc);
-        }
-    }
-}
-
-pub fn blit(dc: HDC, c: &Canvas) { unsafe { BitBlt(dc, 0, 0, c.w, c.h, c.dc, 0, 0, SRCCOPY) }; }

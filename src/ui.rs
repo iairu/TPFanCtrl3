@@ -72,9 +72,11 @@ pub struct Ui {
     pub dirty: bool,
     pub modal: Option<Modal>,
     pub shortcuts: Option<Shortcuts>,
-    /// Actions whose shortcut Windows refused because another program has it.
+    /// Actions whose shortcut the system refused because another program has it.
     pub refused: Vec<String>,
     pub edit_rect: R,
+    /// Where the platform has no text field of its own: is the whole name selected?
+    pub edit_all: bool,
     page: usize,
     hits: Vec<(R, A)>,
     pub hover: A,
@@ -95,7 +97,7 @@ pub fn fahrenheit(c: i32) -> i32 { (c as f32 * 1.8 + 32.0).round() as i32 }
 impl Ui {
     pub fn new(cfg: Config, basic: bool, demo: bool) -> Ui {
         Ui {
-            cfg, basic, demo, startup: None, cmds: vec![], dirty: false, modal: None, shortcuts: None, refused: vec![], edit_rect: R::default(), page: 0,
+            cfg, basic, demo, startup: None, cmds: vec![], dirty: false, modal: None, shortcuts: None, refused: vec![], edit_rect: R::default(), edit_all: false, page: 0,
             hits: vec![], hover: A::None, sel: (0, 0), typed: String::new(), drag: None, chart: R::default(), list: R::default(),
             scroll: 0.0, scroll_max: 0.0, confirm_delete: false,
         }
@@ -210,13 +212,13 @@ impl Ui {
         let mut a = a.inset(14.0, 14.0);
         match self.page {
             0 => {
-                if s.link == Link::NoDriver {
+                if let Some(f) = self.fix(s) {
                     let b = a.top(44.0);
                     a.top(12.0);
                     c.round(b, 5.0, PANEL);
                     c.fill(r(b.x, b.y + 8.0, 3.0, b.h - 16.0), RED);
-                    c.text(r(b.x + 14.0, b.y, b.w - 170.0, b.h), "Driver needed. Install the free PawnIO driver; it connects by itself after that.", 12.5, false, TEXT, Left);
-                    self.button(c, r(b.x + b.w - 138.0, b.y + 9.0, 126.0, 26.0), "Open pawnio.eu", A::Driver, true);
+                    c.text(r(b.x + 14.0, b.y, b.w - 170.0, b.h), &format!("{}. {} {}", f.title, f.text[0], f.text[1]), 12.5, false, TEXT, Left);
+                    self.button(c, r(b.x + b.w - 138.0, b.y + 9.0, 126.0, 26.0), f.button, A::Driver, true);
                 }
                 let k = a.top(84.0);
                 self.kpis(c, k, s, 10.0);
@@ -335,21 +337,24 @@ impl Ui {
         title(c, t, "MANUAL LEVEL");
         self.levels(c, r(m.x + 8.0, m.y + 1.0, m.w - 16.0, 56.0), s, 5);
         a.top(8.0);
-        if s.link == Link::NoDriver {
+        if let Some(f) = self.fix(s) {
             let b = a.bottom(98.0);
             a.bottom(8.0);
-            self.driver_box(c, b);
+            self.driver_box(c, b, f);
         }
         self.profile_list(c, a);
     }
 
-    fn driver_box(&mut self, c: &mut Canvas, a: R) {
+    /// What the user has to do before the fan can be controlled, if anything.
+    fn fix(&self, s: &Snapshot) -> Option<&'static sys::Fix> { if self.demo { None } else { sys::fix(s.link) } }
+
+    fn driver_box(&mut self, c: &mut Canvas, a: R, f: &sys::Fix) {
         c.round(a, 5.0, PANEL);
         c.fill(r(a.x, a.y + 8.0, 2.0, a.h - 16.0), RED);
-        c.text(r(a.x + 12.0, a.y + 6.0, a.w - 24.0, 18.0), "Driver needed", 12.5, true, TEXT, Left);
-        c.text(r(a.x + 12.0, a.y + 24.0, a.w - 24.0, 15.0), "Install the free PawnIO driver.", 11.5, false, DIM, Left);
-        c.text(r(a.x + 12.0, a.y + 39.0, a.w - 24.0, 15.0), "It connects by itself after that.", 11.5, false, DIM, Left);
-        self.button(c, r(a.x + 12.0, a.y + 62.0, a.w - 24.0, 26.0), "Open pawnio.eu", A::Driver, true);
+        c.text(r(a.x + 12.0, a.y + 6.0, a.w - 24.0, 18.0), f.title, 12.5, true, TEXT, Left);
+        c.text(r(a.x + 12.0, a.y + 24.0, a.w - 24.0, 15.0), f.text[0], 11.5, false, DIM, Left);
+        c.text(r(a.x + 12.0, a.y + 39.0, a.w - 24.0, 15.0), f.text[1], 11.5, false, DIM, Left);
+        self.button(c, r(a.x + 12.0, a.y + 62.0, a.w - 24.0, 26.0), f.button, A::Driver, true);
     }
 
     fn profile_list(&mut self, c: &mut Canvas, mut a: R) {
@@ -583,7 +588,7 @@ impl Ui {
         ];
         let size = if wide { 13.0 } else { 11.5 };
         if wide { a.top(4.0); }
-        for (t, name) in toggles {
+        for (t, name) in toggles.into_iter().filter(|t| sys::offers(t.0)) {
             let name = if !wide && t == Toggle::Lid { "Firmware when lid is closed" } else { name };
             let q = a.top(row);
             if self.hit(q, A::Toggle(t)) { c.fill(q, HOVER) }
@@ -743,6 +748,13 @@ impl Ui {
         c.round(f, 4.0, BG);
         c.outline(f, 4.0, 0xFF44484E);
         self.edit_rect = r(f.x + 8.0, f.y + 5.0, f.w - 16.0, 17.0);
+        if sys::DRAWS_EDIT {
+            let (q, name) = (self.edit_rect, self.modal.as_ref().unwrap().name.clone());
+            let w = c.measure(&name, 13.0, false);
+            if self.edit_all { c.fill(r(q.x - 1.0, q.y, w + 2.0, q.h), 0xFF44484E) }
+            c.text(q, &name, 13.0, false, TEXT, Left);
+            c.fill(r(q.x + w + 1.0, q.y, 1.0, q.h), TEXT);
+        }
         b.top(10.0);
         let mut line = b.top(30.0);
         c.text(line.left(46.0), "Icon", 12.0, false, DIM, Left);
@@ -856,7 +868,7 @@ impl Ui {
             (0, 0x08 | 0x2E) => { self.cfg.bind(&action, None); self.dirty = true }
             _ => {
                 let key = Hotkey { mods, vk };
-                if !key.usable() { d.note = "Add Ctrl, Alt or Win, or use a function key.".into(); return }
+                if !key.usable() { d.note = format!("Add Ctrl, Alt or {}, or use a function key.", sys::SUPER); return }
                 if let Some(loser) = self.cfg.bind(&action, Some(key)) {
                     let name = self.cfg.actions().into_iter().find(|a| a.0 == loser).map_or(loser, |a| a.1);
                     d.note = format!("{} was taken from “{name}”.", sys::hotkey_text(key));
@@ -910,6 +922,20 @@ impl Ui {
 
     pub fn name_typed(&mut self, name: String) {
         if let Some(m) = &mut self.modal && m.name != name { m.name = name; m.named = true }
+    }
+
+    /// Typing into the name field that `draw_modal` draws; `None` is Backspace.
+    #[cfg(target_os = "linux")]
+    pub fn type_name(&mut self, ch: Option<char>) {
+        let all = std::mem::take(&mut self.edit_all);
+        let Some(m) = &self.modal else { return };
+        let mut name = if all { String::new() } else { m.name.clone() };
+        match ch {
+            Some(c) if !c.is_control() && name.chars().count() < 28 => name.push(c),
+            None if !all => { name.pop(); }
+            _ => {}
+        }
+        self.name_typed(name);
     }
 
     fn save_modal(&mut self) {

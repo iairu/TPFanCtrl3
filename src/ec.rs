@@ -48,6 +48,18 @@ pub struct ReadOptions {
     pub twr: bool,
 }
 
+/// A connected fan controller, however it is reached.
+pub trait Fan {
+    fn describe(&self) -> String;
+    fn status(&mut self, o: ReadOptions) -> Res<Status>;
+    /// Set the level of every fan and verify it by reading back.
+    fn set_fan(&mut self, level: u8, dual: bool) -> Res<()>;
+    /// False while the system lets this program only look.
+    fn writable(&self) -> bool { true }
+    /// Called in every cycle, with the time until the next one, so that a watchdog can be kept quiet.
+    fn alive(&mut self, _next: Duration) {}
+}
+
 pub struct Ec {
     io: Box<dyn PortIo>,
     pairs: Vec<(u16, u16)>,
@@ -68,10 +80,6 @@ pub fn satisfied(reg: u8, target: u8) -> bool {
 impl Ec {
     pub fn new(io: Box<dyn PortIo>) -> Ec {
         Ec { pairs: io.pairs(), io, pair: 0, settle: Duration::from_millis(100) }
-    }
-
-    pub fn describe(&self) -> String {
-        format!("{} · EC 0x{:02X}", self.io.name(), self.pairs[self.pair].1)
     }
 
     fn locked(&self) -> Res<Locked<'_>> {
@@ -176,7 +184,27 @@ impl Ec {
         Err("EC is not ready for block transfer".into())
     }
 
-    pub fn status(&mut self, o: ReadOptions) -> Res<Status> {
+    fn try_set(&self, level: u8, dual: bool) -> Res<()> {
+        if dual {
+            self.select(1)?;
+            let r = self.write(REG_FAN, level);
+            std::thread::sleep(self.settle);
+            self.select(0)?;
+            r?;
+        }
+        self.write(REG_FAN, level)?;
+        std::thread::sleep(self.settle);
+        let got = self.read(REG_FAN)?;
+        if satisfied(got, level) { Ok(()) } else { Err(format!("EC kept 0x{got:02X} instead of 0x{level:02X}")) }
+    }
+}
+
+impl Fan for Ec {
+    fn describe(&self) -> String {
+        format!("{} · EC 0x{:02X}", self.io.name(), self.pairs[self.pair].1)
+    }
+
+    fn status(&mut self, o: ReadOptions) -> Res<Status> {
         let mut err = String::new();
         for _ in 0..3 * self.pairs.len() {
             let r = { let _l = self.locked()?; self.sample(o) };
@@ -190,8 +218,7 @@ impl Ec {
         Err(err)
     }
 
-    /// Write the fan register of every fan and verify it by reading back.
-    pub fn set_fan(&mut self, level: u8, dual: bool) -> Res<()> {
+    fn set_fan(&mut self, level: u8, dual: bool) -> Res<()> {
         let mut err = String::new();
         for _ in 0..5 {
             let r = { let _l = self.locked()?; self.try_set(level, dual) };
@@ -202,20 +229,6 @@ impl Ec {
             std::thread::sleep(self.settle * 3);
         }
         Err(err)
-    }
-
-    fn try_set(&self, level: u8, dual: bool) -> Res<()> {
-        if dual {
-            self.select(1)?;
-            let r = self.write(REG_FAN, level);
-            std::thread::sleep(self.settle);
-            self.select(0)?;
-            r?;
-        }
-        self.write(REG_FAN, level)?;
-        std::thread::sleep(self.settle);
-        let got = self.read(REG_FAN)?;
-        if satisfied(got, level) { Ok(()) } else { Err(format!("EC kept 0x{got:02X} instead of 0x{level:02X}")) }
     }
 }
 

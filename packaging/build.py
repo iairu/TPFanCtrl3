@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
 """Builds dist/TPFanCtrl3-<version>.zip containing the MSI.
 
-    packaging/build.py --bump            next patch version, then build (use this for every release)
+    packaging/build.py --bump            next patch version, then build
     packaging/build.py --bump minor      or: major
     packaging/build.py                   rebuild the current version
 
 Runs on Linux with: rustup target i686-pc-windows-gnu, gcc-mingw-w64-i686, wixl, msitools, Python package olefile.
-Windows Installer only upgrades in place when the version goes up, hence --bump.
+Windows Installer only upgrades in place when the version goes up, hence --bump. Pushing to main releases a new
+version by itself (see .github/workflows/release.yml).
 """
-import os, re, subprocess, sys, zipfile
+import os, subprocess, sys, zipfile
 
-import msitables
+import msitables, version
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.chdir(ROOT)
@@ -22,17 +23,6 @@ UPGRADE_CODE = "7C1D1D1E-6C0B-4C0E-9C57-3B7B0A5E33F3"  # identifies the product 
 def run(*cmd):
     print("+", " ".join(cmd), flush=True)
     subprocess.run(cmd, check=True)
-
-
-def version(bump=None):
-    text = open("Cargo.toml").read()
-    v = [int(x) for x in re.search(r'^version = "(\d+)\.(\d+)\.(\d+)"', text, re.M).groups()]
-    if bump:
-        i = ["major", "minor", "patch"].index(bump)
-        v = v[:i] + [v[i] + 1] + [0] * (2 - i)
-        new = ".".join(map(str, v))
-        open("Cargo.toml", "w").write(re.sub(r'^version = ".*"', f'version = "{new}"', text, count=1, flags=re.M))
-    return ".".join(map(str, v))
 
 
 # ---- wizard pages ------------------------------------------------------------------------------
@@ -358,7 +348,9 @@ def main():
     if "--bump" in args:
         rest = args[args.index("--bump") + 1:]
         bump = rest[0] if rest else "patch"
-    v = version(bump)
+    if bump:
+        version.bump(bump)
+    v = version.current()
     run("cargo", "test", "--quiet")
     run("cargo", "build", "--release", "--target", TARGET)
     os.makedirs("target/msi", exist_ok=True)

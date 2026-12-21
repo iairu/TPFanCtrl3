@@ -16,6 +16,21 @@ const RUNNING: &str = "Global\\TPFanCtrl3.Running";
 const QUIT: &str = "Global\\TPFanCtrl3.Quit";
 const SHOW: &str = "Global\\TPFanCtrl3.Show";
 
+/// The name field is a native control.
+pub const DRAWS_EDIT: bool = false;
+/// What people call the key with the logo.
+pub const SUPER: &str = "Win";
+
+/// Something the user has to do before the fan can be controlled.
+pub struct Fix { pub title: &'static str, pub text: [&'static str; 2], pub button: &'static str }
+
+pub fn fix(link: crate::engine::Link) -> Option<&'static Fix> {
+    const DRIVER: Fix = Fix { title: "Driver needed", text: ["Install the free PawnIO driver.", "It connects by itself after that."], button: "Open pawnio.eu" };
+    (link == crate::engine::Link::NoDriver).then_some(&DRIVER)
+}
+
+pub fn offers(_: crate::ui::Toggle) -> bool { true }
+
 pub fn wide(s: &str) -> Vec<u16> { std::ffi::OsStr::new(s).encode_wide().chain([0]).collect() }
 
 pub fn app_dir() -> PathBuf {

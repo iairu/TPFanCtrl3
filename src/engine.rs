@@ -9,7 +9,7 @@
 
 use crate::config::*;
 use crate::curve::{self, AUTO};
-use crate::ec::{Ec, ReadOptions, Status, satisfied};
+use crate::ec::{Fan, ReadOptions, Status, satisfied};
 use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, channel};
@@ -69,7 +69,7 @@ pub enum OpenError { NoDriver(String) }
 
 /// What the engine needs from the platform.
 pub trait Host: Send {
-    fn open(&mut self, cfg: &Config) -> Result<Ec, OpenError>;
+    fn open(&mut self, cfg: &Config) -> Result<Box<dyn Fan>, OpenError>;
     /// May this machine's EC be written to?
     fn recognised(&self) -> bool;
     fn changed(&self);
@@ -137,7 +137,7 @@ struct Engine<H: Host> {
     cfg: Config,
     host: H,
     snap: Arc<Mutex<Snapshot>>,
-    ec: Option<Ec>,
+    ec: Option<Box<dyn Fan>>,
     next_open: Instant,
     last_open_error: String,
     errors: i32,
@@ -231,7 +231,7 @@ impl<H: Host> Engine<H> {
         self.publish(|s| s.mode = self.cfg.mode);
     }
 
-    fn writable(&self) -> bool { self.cfg.force || self.host.recognised() }
+    fn writable(&self) -> bool { (self.cfg.force || self.host.recognised()) && self.ec.as_ref().is_none_or(|e| e.writable()) }
 
     /// Return the fan to the firmware. True if that is where it is now.
     fn give_back(&mut self) -> bool {
@@ -301,10 +301,11 @@ impl<H: Host> Engine<H> {
     fn good(&mut self, s: Status, (temps, max, sensor): ([Option<i32>; SENSORS], i32, usize)) {
         let writable = self.writable();
         let driver = self.ec.as_ref().unwrap().describe();
-        let first = !matches!(self.snap.lock().unwrap_or_else(|e| e.into_inner()).link, Link::Ok { .. });
-        if first {
+        let was = self.snap.lock().unwrap_or_else(|e| e.into_inner()).link;
+        if was != (Link::Ok { writable }) {
             self.log(format!("Connected: {driver}."));
-            if !writable { self.log("Hardware not recognised. Monitoring only.") }
+            let known = self.cfg.force || self.host.recognised();
+            if !writable { self.log(if known { "Not allowed to control the fan. Monitoring only." } else { "Hardware not recognised. Monitoring only." }) }
         }
         self.errors = 0;
 
@@ -357,6 +358,7 @@ impl<H: Host> Engine<H> {
             if target & AUTO != 0 && self.write_failures == 0 { self.touched = false }
         }
 
+        self.ec.as_mut().unwrap().alive(Duration::from_secs(self.cfg.cycle as u64));
         if self.cfg.log_csv { self.csv(&s, &temps, max) }
         let dual = self.cfg.dual_fan && writable;
         let (mode, point, critical) = (self.cfg.mode, self.point, self.critical);
@@ -384,7 +386,7 @@ impl<H: Host> Engine<H> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ec::{PortIo, Res};
+    use crate::ec::{Ec, PortIo, Res};
     use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 
     /// Register-level EC on the ACPI ports with directly settable temperature.
@@ -414,10 +416,10 @@ mod tests {
     }
     struct TestHost { io: Io, known: bool, boom: Arc<AtomicBool> }
     impl Host for TestHost {
-        fn open(&mut self, _: &Config) -> Result<Ec, OpenError> {
+        fn open(&mut self, _: &Config) -> Result<Box<dyn Fan>, OpenError> {
             let mut e = Ec::new(Box::new(self.io.clone()));
             e.settle = Duration::ZERO;
-            Ok(e)
+            Ok(Box::new(e))
         }
         fn recognised(&self) -> bool { self.known }
         fn changed(&self) {}
