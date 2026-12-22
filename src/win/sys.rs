@@ -25,9 +25,15 @@ pub const SUPER: &str = "Win";
 pub struct Fix { pub title: &'static str, pub text: [&'static str; 2], pub button: &'static str }
 
 pub fn fix(link: crate::engine::Link) -> Option<&'static Fix> {
-    const DRIVER: Fix = Fix { title: "Driver needed", text: ["Install the free PawnIO driver.", "It connects by itself after that."], button: "Open pawnio.eu" };
-    (link == crate::engine::Link::NoDriver).then_some(&DRIVER)
+    const DRIVER: Fix = Fix { title: "Driver needed", text: ["Install the free TVicPort driver.", "It connects by itself after that."], button: "Open download page" };
+    const BLOCKED: Fix = Fix { title: "Driver blocked", text: ["TVicPort is installed, but", "Windows did not start it."], button: "What to do" };
+    (link == crate::engine::Link::NoDriver).then_some(if blocked() { &BLOCKED } else { &DRIVER })
 }
+/// The page behind the button of `fix`.
+pub fn fix_page() -> &'static str {
+    if blocked() { "https://github.com/iairu/TPFanCtrl3#windows-does-not-start-tvicport" } else { "https://www.entechtaiwan.com/dev/port/index.shtm" }
+}
+fn blocked() -> bool { super::driver::BLOCKED.load(std::sync::atomic::Ordering::SeqCst) }
 
 pub fn offers(_: crate::ui::Toggle) -> bool { true }
 

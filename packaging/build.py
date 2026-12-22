@@ -183,7 +183,7 @@ def dialogs():
         .on("Cancel", CANCEL)
 
     p = page("FinishDlg", "Setup is complete", dark=True, buttons="Finish", first="Finish",
-             text="Click Finish to close the wizard.\r\n\r\nTo reach the fan controller, [ProductName] uses the free, signed PawnIO driver. "
+             text="Click Finish to close the wizard.\r\n\r\nTo reach the fan controller, [ProductName] uses the free TVicPort driver. "
                   "If you do not have it yet, the program shows a button that takes you to its download.") \
         .add("CheckBox", "Launch", 12, 245, 160, 14, "&Launch [ProductName] now", "LAUNCHAPP") \
         .on("Finish", ("DoAction", "LaunchApp", 'LAUNCHAPP = "1" AND NOT Installed'), ("EndDialog", "Return"))

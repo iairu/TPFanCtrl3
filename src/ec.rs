@@ -31,6 +31,8 @@ pub trait PortIo {
     /// Take the system-wide EC mutexes shared with other monitoring tools.
     fn lock(&self) -> bool { true }
     fn unlock(&self) {}
+    /// What the user should know about this way to the EC. `shared`: over the ports that Windows uses as well.
+    fn caution(&self, _shared: bool) -> Option<&'static str> { None }
 }
 
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
@@ -51,6 +53,8 @@ pub struct ReadOptions {
 /// A connected fan controller, however it is reached.
 pub trait Fan {
     fn describe(&self) -> String;
+    /// A drawback of this connection, for the event log.
+    fn caution(&self) -> Option<&'static str> { None }
     fn status(&mut self, o: ReadOptions) -> Res<Status>;
     /// Set the level of every fan and verify it by reading back.
     fn set_fan(&mut self, level: u8, dual: bool) -> Res<()>;
@@ -64,6 +68,9 @@ pub struct Ec {
     io: Box<dyn PortIo>,
     pairs: Vec<(u16, u16)>,
     pair: usize,
+    /// `pair` has worked, so an error is a passing one and no reason to try other ports.
+    proven: bool,
+    samples: u32,
     pub settle: Duration,
 }
 
@@ -79,7 +86,7 @@ pub fn satisfied(reg: u8, target: u8) -> bool {
 
 impl Ec {
     pub fn new(io: Box<dyn PortIo>) -> Ec {
-        Ec { pairs: io.pairs(), io, pair: 0, settle: Duration::from_millis(100) }
+        Ec { pairs: io.pairs(), io, pair: 0, proven: false, samples: 0, settle: Duration::from_millis(100) }
     }
 
     fn locked(&self) -> Res<Locked<'_>> {
@@ -133,9 +140,14 @@ impl Ec {
         Ok((v <= 0x1FFF).then_some(v))
     }
 
+    /// Windows talks to the EC over the ACPI ports, and nothing keeps it from doing so in the middle of a command
+    /// of ours. A byte that ends up in the wrong exchange can garble its readings, or ours.
+    fn shared(&self) -> bool { self.pairs[self.pair] == ACPI }
+
     fn sample(&self, o: ReadOptions) -> Res<Status> {
         let mut s = Status::default();
-        if o.dual_fan {
+        // The second fan's speed takes writes to select it. On shared ports that is worth the risk only now and then.
+        if o.dual_fan && (!self.shared() || self.samples % 10 == 0) {
             self.select(1)?;
             let second = self.rpm();
             self.select(0)?; // always leave fan 1 selected, also after a failed read
@@ -201,19 +213,25 @@ impl Ec {
 
 impl Fan for Ec {
     fn describe(&self) -> String {
-        format!("{} · EC 0x{:02X}", self.io.name(), self.pairs[self.pair].1)
+        let shared = if self.caution().is_some() && self.shared() { ", shared" } else { "" };
+        format!("{} · EC 0x{:02X}{shared}", self.io.name(), self.pairs[self.pair].1)
     }
+
+    fn caution(&self) -> Option<&'static str> { self.io.caution(self.shared()) }
 
     fn status(&mut self, o: ReadOptions) -> Res<Status> {
         let mut err = String::new();
-        for _ in 0..3 * self.pairs.len() {
-            let r = { let _l = self.locked()?; self.sample(o) };
-            match r {
-                Ok(s) => return Ok(s),
-                Err(e) => err = e,
+        let others = if self.proven { 1 } else { self.pairs.len() };
+        for _ in 0..others {
+            for _ in 0..3 {
+                let r = { let _l = self.locked()?; self.sample(o) };
+                match r {
+                    Ok(s) => { self.proven = true; self.samples = self.samples.wrapping_add(1); return Ok(s) }
+                    Err(e) => err = e,
+                }
+                std::thread::sleep(self.settle / 2);
             }
-            self.pair = (self.pair + 1) % self.pairs.len();
-            std::thread::sleep(self.settle / 2);
+            if !self.proven { self.pair = (self.pair + 1) % self.pairs.len() }
         }
         Err(err)
     }
@@ -363,6 +381,21 @@ mod tests {
         sim.0.borrow_mut().fail = true;
         assert!(e.status(O).is_err());
         assert!(e.set_fan(3, true).is_err());
+    }
+    #[test]
+    fn stays_on_ports_that_worked() {
+        let (mut e, sim) = ec();
+        e.status(O).unwrap();
+        sim.0.borrow_mut().fail = true;
+        for _ in 0..3 { assert!(e.status(O).is_err()); assert_eq!(e.pairs[e.pair], ACPI); }
+        sim.0.borrow_mut().fail = false;
+        e.status(O).unwrap();
+    }
+    #[test]
+    fn rarely_selects_the_second_fan_on_shared_ports() {
+        let (mut e, _) = ec();
+        let seen = (0..20).filter(|_| e.status(O).unwrap().rpm[1].is_some()).count();
+        assert_eq!(seen, 2);
     }
     #[test]
     fn auto_with_status_bits_counts_as_auto() {

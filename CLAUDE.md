@@ -11,6 +11,7 @@ Rust program in `src/`: shared code there, `src/win/` and `src/linux/` for each 
 - Never change `UPGRADE_CODE` or the component GUIDs in `packaging/build.py`.
 - The interface and installer must not mention the laptop brand or its maker. Palette: black/dark grey, slivers of silver and red.
 - Keep the Windows target 32-bit (`i686-pc-windows-gnu`) and the start fast: no GUI toolkit, slow work after the first frame.
+- Windows drivers: TVicPort first (vendor EC ports 0x1600/0x1604), PawnIO as fallback (only the ACPI ports, which Windows uses too: a user had disturbed sensors and shutdowns with it). TVicPort's installer puts the DLL into `C:\Windows\System`. Its licence forbids bundling and disassembling it.
 - Safety rule: any exit or failure path returns the fan to the firmware.
 - `HKLM\Software\TPFanCtrl3` values `Layout` and `Startup` are shared by the program and the installer.
 - `cargo test` covers the logic; `--demo` shows the interface without hardware (also under Wine). Check changes to shared code on both systems.

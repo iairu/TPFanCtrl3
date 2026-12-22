@@ -6,6 +6,9 @@ LpcACPIEC.bin
   full text in LGPL-2.1.txt. Source: https://github.com/namazso/PawnIO.Modules
   You may replace this file with another build signed for PawnIO.
 
+TVicPort driver (not included; installed separately)
+  Copyright (C) EnTech Taiwan. Free for personal use. https://www.entechtaiwan.com/dev/port/index.shtm
+
 PawnIO driver (not included; installed separately)
   https://pawnio.eu
 

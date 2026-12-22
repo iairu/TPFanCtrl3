@@ -304,6 +304,7 @@ impl<H: Host> Engine<H> {
         let was = self.snap.lock().unwrap_or_else(|e| e.into_inner()).link;
         if was != (Link::Ok { writable }) {
             self.log(format!("Connected: {driver}."));
+            if let Some(c) = self.ec.as_ref().unwrap().caution() { self.log(c) }
             let known = self.cfg.force || self.host.recognised();
             if !writable { self.log(if known { "Not allowed to control the fan. Monitoring only." } else { "Hardware not recognised. Monitoring only." }) }
         }

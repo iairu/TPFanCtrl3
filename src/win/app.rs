@@ -390,7 +390,7 @@ unsafe fn command(hwnd: HWND, c: Cmd) {
             Cmd::OnTop(on) => { SetWindowPos(hwnd, if on { HWND_TOPMOST } else { HWND_NOTOPMOST }, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); }
             Cmd::Hotkeys => register_hotkeys(hwnd),
             Cmd::ToggleWindow => toggle_window(hwnd),
-            Cmd::Driver => explorer("https://pawnio.eu"),
+            Cmd::Driver => explorer(sys::fix_page()),
             Cmd::Folder => explorer(&format!("\"{}\"", sys::data_dir().display())),
             Cmd::Startup(on) => {
                 if demo { with(|a| a.ui.startup = Some(on)); return }

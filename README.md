@@ -56,7 +56,7 @@ A ThinkPad. On hardware it does not recognise, the program only monitors, or sho
 | Windows | Linux |
 | --- | --- |
 | Windows 10 or 11, administrator rights | 64-bit x86, glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 and later) |
-| The free, signed [PawnIO](https://pawnio.eu) driver; an existing TVicPort installation works as a fallback | The kernel driver `thinkpad_acpi`, which common distributions include and load by themselves |
+| The [TVicPort](https://www.entechtaiwan.com/dev/port/index.shtm) driver, free for personal use (recommended). [PawnIO](https://pawnio.eu) works too; see [Which driver](#which-driver) | The kernel driver `thinkpad_acpi`, which common distributions include and load by themselves |
 | The classic embedded controller layout | X11 or Wayland |
 
 The predecessor was confirmed on P53, P1 Gen 7, P16 Gen 1 AMD, T16 Gen 1 AMD, X1 Carbon Gen 12, X230T, Z13 and Z16 Gen 1/2, on Windows.
@@ -68,9 +68,21 @@ Close other fan control programs first, since two of them would fight over the f
 
 ### Windows
 
-1. Install the driver from [pawnio.eu](https://pawnio.eu).
+1. Download [TVicPort](https://www.entechtaiwan.com/dev/port/index.shtm) and install it with its default options.
 2. Download `TPFanCtrl3-<version>.zip` from the [latest release](https://github.com/iairu/TPFanCtrl3/releases/latest) and unpack it.
 3. Open the `.msi` and follow the wizard: notice, target folder, layout and startup options, **Install**, **Finish**.
+
+#### Which driver
+
+| | TVicPort (recommended) | PawnIO |
+| --- | --- | --- |
+| Way to the fan controller | The vendor's own ports, where the model has them | Only the ports that Windows uses at the same time |
+| Risk | The driver is from 2006 and lets any program on the computer access hardware and memory | Collisions with Windows can disturb temperature readings, also in other programs. One user reported shutdowns with a hardware fault |
+| Windows security | May be blocked, [see below](#windows-does-not-start-tvicport) | Works with memory integrity |
+
+If both are installed, TPFanCtrl3 uses TVicPort. The event log shows the connection: `EC 0x1600` means separate ports, `EC 0x62` shared ones.
+If the computer shuts down or shows wrong temperatures, exit TPFanCtrl3, uninstall PawnIO, restart, and please
+[report it](https://github.com/iairu/TPFanCtrl3/issues).
 
 The installer is not code-signed, so Windows may show an "unknown publisher" warning.
 
@@ -81,7 +93,7 @@ The installer is not code-signed, so Windows may show an "unknown publisher" war
 **Silent installation**, from an elevated prompt:
 
 ```bat
-msiexec /i TPFanCtrl3-3.2.0.msi /qn LAYOUT=pro STARTUP=1 DESKTOPSHORTCUT=1 INSTALLDIR="C:\Tools\TPFanCtrl3"
+msiexec /i TPFanCtrl3-3.3.0.msi /qn LAYOUT=pro STARTUP=1 DESKTOPSHORTCUT=1 INSTALLDIR="C:\Tools\TPFanCtrl3"
 ```
 
 | Property | Values | Default |
@@ -168,7 +180,7 @@ Close the program before editing `config.ini` by hand. Some options exist only t
 | `key.<action>` | Shortcut, such as `key.next=Ctrl+Alt+PgUp`, or `none` |
 | `sensor1` … `sensor12`, `offset1` … | Sensor names and corrections |
 | `warn1`, `warn2`, `warn3` | Temperatures at which the colours change |
-| `driver` | `auto`, `pawnio` or `tvicport` (Windows) |
+| `driver` | `auto` (TVicPort first, then PawnIO), `tvicport` or `pawnio` (Windows) |
 | `force` | `1` allows fan control on unrecognised hardware, at your own risk (Windows) |
 
 Command line: `--minimized`, `--basic`, `--pro`, `--quit`, and `--demo` for a look around with simulated hardware.
@@ -178,7 +190,8 @@ On Linux also `--do <action>`, `--allow`, `--disallow`, `--version` and `--help`
 
 | Problem | What to do |
 | --- | --- |
-| "No driver" on Windows | Install [PawnIO](https://pawnio.eu); the program connects by itself. |
+| "Driver needed" on Windows | Install [TVicPort](https://www.entechtaiwan.com/dev/port/index.shtm); the program connects by itself. |
+| "Driver blocked" on Windows | See [below](#windows-does-not-start-tvicport). |
 | "Monitoring only" on Windows | Your model was not recognised. See `force` above. |
 | "Monitoring only" on Linux | Click **Allow…**, then restart if asked to. |
 | The AppImage does not start | Start it in a terminal to see why. If mounting is the problem, add `--appimage-extract-and-run`. |
@@ -186,6 +199,17 @@ On Linux also `--do <action>`, `--allow`, `--disallow`, `--version` and `--help`
 | Wrong or stuck sensor | Click it in the sensor list to ignore it. |
 | Installer error 2881 | Fixed in 3.1.0; it affected the 3.0.0 installer. |
 | Something else | Turn on *Event log to file* and attach the log to an [issue](https://github.com/iairu/TPFanCtrl3/issues). |
+
+### Windows does not start TVicPort
+
+First restart the computer. If the message stays, one of these protections is probably blocking the driver, because of its age:
+
+- **Memory integrity**, in *Windows Security → Device security → Core isolation*, on Windows 10 and 11.
+- **Microsoft's driver policy** on Windows 11 24H2 and later, which is ending the trust in old driver signatures. *Event Viewer →
+  Applications and Services Logs → Microsoft → Windows → CodeIntegrity → Operational* names a driver that was blocked.
+
+Turning memory integrity off makes Windows easier to attack, so decide whether fan control is worth that. The alternative is PawnIO,
+with the drawbacks [listed above](#which-driver). Without either driver, the firmware simply keeps controlling the fan.
 
 ## Build
 
@@ -226,6 +250,7 @@ TPFanCtrl3 stands on two decades of work by others:
 - TPFanCtrl2 contributors [FanDjango](https://github.com/FanDjango), [y1lichen](https://github.com/y1lichen),
   [mikooomich](https://github.com/mikooomich), [en1003QwQ](https://github.com/en1003QwQ) and [kganjam](https://github.com/kganjam)
 - [scorpion421](https://github.com/scorpion421/TPFanCtrl2---Fan-Control-Plugin), for the Fan Control plugin
+- [EnTech Taiwan](https://www.entechtaiwan.com), for TVicPort
 - [namazso](https://github.com/namazso), for PawnIO and its embedded controller module
 - the authors of the Linux kernel's [thinkpad_acpi](https://docs.kernel.org/admin-guide/laptops/thinkpad-acpi.html) driver, which does the work on Linux
 - [vmatare](https://github.com/vmatare/thinkfan) and the other authors of thinkfan, a reference for the Linux version (no code was copied)

@@ -1,16 +1,19 @@
-//! Port I/O back ends: PawnIO (signed, open source, works with memory integrity) and
-//! TVicPort (the legacy driver the C++ versions relied on).
+//! Port I/O back ends: TVicPort, which the C++ versions used too, and PawnIO. TVicPort comes first because it reaches
+//! the vendor's own EC ports. PawnIO's signed module only has the ACPI ports, which Windows uses at the same time.
 
 use crate::config::Config;
 use crate::ec::{ACPI, Ec, Fan, PortIo, Res, WINDOW};
 use crate::engine::OpenError;
 use crate::sys::{app_dir, wide};
 use std::ffi::c_void;
+use std::path::PathBuf;
 use std::ptr::{null, null_mut};
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Storage::FileSystem::*;
 use windows_sys::Win32::System::IO::DeviceIoControl;
 use windows_sys::Win32::System::LibraryLoader::*;
+use windows_sys::Win32::System::SystemInformation::{GetSystemDirectoryW, GetSystemWindowsDirectoryW};
 use windows_sys::Win32::System::Threading::*;
 
 /// Mutexes other EC tools honour: the first by the C++ versions, the second by most hardware monitors.
@@ -101,10 +104,16 @@ impl PortIo for PawnIo {
     fn outb(&self, port: u16, v: u8) -> Res<()> { self.call(port, "ioctl_pio_write", &[port as u64, v as u64], &mut []) }
     fn lock(&self) -> bool { self.locks.lock() }
     fn unlock(&self) { self.locks.unlock() }
+    fn caution(&self, shared: bool) -> Option<&'static str> {
+        shared.then_some("PawnIO shares its ports with Windows, which can disturb temperature readings. TVicPort is recommended instead.")
+    }
 }
 impl Drop for PawnIo {
     fn drop(&mut self) { for (h, _) in &self.modules { unsafe { CloseHandle(*h) }; } }
 }
+
+/// TVicPort is installed, but its driver does not start.
+pub static BLOCKED: AtomicBool = AtomicBool::new(false);
 
 struct TVicPort {
     dll: HMODULE,
@@ -114,11 +123,42 @@ struct TVicPort {
     locks: Locks,
 }
 
+/// Where TVicPort.dll may be. Its installer puts it into the old 16-bit system folder, C:\Windows\System, which is not on
+/// the usual search path. C:\TVicPortPersonal only gets documentation and examples; as any user may write there, loading
+/// code from it with administrator rights would be unsafe.
+fn dll_paths() -> Vec<PathBuf> {
+    let dir = |f: unsafe extern "system" fn(*mut u16, u32) -> u32| {
+        let mut b = [0u16; 260];
+        let n = unsafe { f(b.as_mut_ptr(), b.len() as u32) } as usize;
+        (1..b.len()).contains(&n).then(|| PathBuf::from(String::from_utf16_lossy(&b[..n])))
+    };
+    [Some(app_dir()), dir(GetSystemDirectoryW), dir(GetSystemWindowsDirectoryW).map(|w| w.join("System"))]
+        .into_iter().flatten().map(|d| d.join("TVicPort.dll")).filter(|p| p.is_file()).collect()
+}
+
 impl TVicPort {
+    /// `Ok(None)`: not installed. `Err`: installed but unusable.
     fn open() -> Res<Option<TVicPort>> {
+        let mut r = Ok(None);
+        for p in dll_paths() {
+            r = Self::load(&p).map(Some);
+            if r.is_ok() { break }
+        }
+        BLOCKED.store(r.is_err(), SeqCst);
+        r
+    }
+
+    fn load(path: &std::path::Path) -> Res<TVicPort> {
         unsafe {
-            let dll = LoadLibraryExW(wide("TVicPort.dll").as_ptr(), null_mut(), LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
-            if dll.is_null() { return Ok(None) }
+            let dll = LoadLibraryExW(wide(&path.to_string_lossy()).as_ptr(), null_mut(), LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+            if dll.is_null() { return Err(format!("{} could not be loaded (error {})", path.display(), GetLastError())) }
+            // From here on every failure has to let go of the library, as this is tried again every few seconds.
+            Self::start(dll).inspect_err(|_| { FreeLibrary(dll); })
+        }
+    }
+
+    unsafe fn start(dll: HMODULE) -> Res<TVicPort> {
+        unsafe {
             let find = |name: &str, stack: u32| -> *const c_void {
                 let get = |s: String| GetProcAddress(dll, s.as_ptr()).map_or(null(), |f| f as *const c_void);
                 let plain = get(format!("{name}\0"));
@@ -129,9 +169,9 @@ impl TVicPort {
             if [open, close, hard, read, write].contains(&null()) { return Err("unexpected TVicPort.dll".into()) }
             let open: unsafe extern "system" fn() -> i32 = std::mem::transmute(open);
             let hard: unsafe extern "system" fn(i32) = std::mem::transmute(hard);
-            if open() == 0 { return Err("the TVicPort driver did not start (blocked by Windows?)".into()) }
+            if open() == 0 { return Err("it is installed, but Windows did not start its driver".into()) }
             hard(1);
-            Ok(Some(TVicPort { dll, read: std::mem::transmute(read), write: std::mem::transmute(write), close: std::mem::transmute(close), locks: Locks::new() }))
+            Ok(TVicPort { dll, read: std::mem::transmute(read), write: std::mem::transmute(write), close: std::mem::transmute(close), locks: Locks::new() })
         }
     }
 }
@@ -143,6 +183,9 @@ impl PortIo for TVicPort {
     fn outb(&self, port: u16, v: u8) -> Res<()> { unsafe { (self.write)(port, v) }; Ok(()) }
     fn lock(&self) -> bool { self.locks.lock() }
     fn unlock(&self) { self.locks.unlock() }
+    fn caution(&self, shared: bool) -> Option<&'static str> {
+        shared.then_some("The separate controller ports do not answer. The ones in use are shared with Windows, which can disturb temperature readings.")
+    }
 }
 impl Drop for TVicPort {
     fn drop(&mut self) { unsafe { (self.close)(); FreeLibrary(self.dll); } }
@@ -150,18 +193,18 @@ impl Drop for TVicPort {
 
 pub fn open(cfg: &Config) -> Result<Box<dyn Fan>, OpenError> {
     let mut why = vec![];
-    if cfg.driver != "tvicport" {
-        match PawnIo::open() {
-            Ok(Some(p)) => return Ok(Box::new(Ec::new(Box::new(p)))),
-            Ok(None) => why.push("PawnIO driver is not installed".to_string()),
-            Err(e) => why.push(format!("PawnIO: {e}")),
-        }
-    }
     if cfg.driver != "pawnio" {
         match TVicPort::open() {
             Ok(Some(p)) => return Ok(Box::new(Ec::new(Box::new(p)))),
-            Ok(None) => {}
+            Ok(None) => why.push("TVicPort is not installed".to_string()),
             Err(e) => why.push(format!("TVicPort: {e}")),
+        }
+    }
+    if cfg.driver != "tvicport" {
+        match PawnIo::open() {
+            Ok(Some(p)) => return Ok(Box::new(Ec::new(Box::new(p)))),
+            Ok(None) => {}
+            Err(e) => why.push(format!("PawnIO: {e}")),
         }
     }
     Err(OpenError::NoDriver(format!("No driver. {}.", why.join("; "))))
