@@ -93,7 +93,7 @@ The installer is not code-signed, so Windows may show an "unknown publisher" war
 **Silent installation**, from an elevated prompt:
 
 ```bat
-msiexec /i TPFanCtrl3-3.4.0.msi /qn LAYOUT=pro STARTUP=1 DESKTOPSHORTCUT=1 INSTALLDIR="C:\Tools\TPFanCtrl3"
+msiexec /i TPFanCtrl3-3.4.1.msi /qn LAYOUT=pro STARTUP=1 DESKTOPSHORTCUT=1 INSTALLDIR="C:\Tools\TPFanCtrl3"
 ```
 
 | Property | Values | Default |
@@ -201,6 +201,7 @@ On Linux also `--do <action>`, `--allow`, `--disallow`, `--version` and `--help`
 | Second fan shows nothing | Turn off *Second fan* if the laptop has only one. |
 | The fan speed goes up and down | Keep *Steady fan* on. If it still does, choose *Manual* with a fixed level for some minutes and see the event log: it notes when the firmware changes the level, or when the speed varies although the level does not. |
 | Wrong or stuck sensor | Click it in the sensor list to ignore it. |
+| Installer stays at "Validating install" | Fixed in 3.4.1. Older installers get there after up to a minute or so; let them finish. |
 | Installer error 2881 | Fixed in 3.1.0; it affected the 3.0.0 installer. |
 | Something else | Turn on *Event log to file* and attach the log to an [issue](https://github.com/iairu/TPFanCtrl3/issues). |
 

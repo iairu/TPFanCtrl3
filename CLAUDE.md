@@ -9,6 +9,7 @@ Rust program in `src/`: shared code there, `src/win/` and `src/linux/` for each 
 - Linux: only the kernel driver's files (`/proc/acpi/ibm`), as a normal user; root only in `allow.sh` and `disallow.sh`. thinkfan is GPL: do not copy from it.
 - The installer is WiX 5.0.2 (`packaging/installer/`; later versions have a maintenance fee) and builds on Windows only. The workflow validates it and
   tries it out with `test.ps1`; look at the wizard pictures in the artifact `installer-test`. Wine accepts packages Windows rejects, so never build it there.
+- Installer speed was a user complaint: keep the restart manager enabled and the old version removed after the new files are in place. `test.ps1` times it with many processes.
 - Never change `UPGRADE_CODE` or the component GUIDs in `packaging/installer/Package.wxs`.
 - The interface and installer must not mention the laptop brand or its maker. Palette: black/dark grey, slivers of silver and red.
 - Keep the Windows target 32-bit (`i686-pc-windows-gnu`) and the start fast: no GUI toolkit, slow work after the first frame.
