@@ -81,6 +81,17 @@ function Find($text, $seconds = 60) {
     throw "The wizard shows no '$text'"
 }
 function Click($text) { $f = Find $text; [void][W]::PostMessage($f[1], 0xF5, 0, 0); Start-Sleep -Milliseconds 400 }
+# Waits for the last page. On the way, setup may ask because the program is running.
+function Finish($shot) {
+    for ($i = 0; $i -lt 600; $i++) {
+        $texts = [W]::Dialogs() | ForEach-Object { [W]::Children($_) } | ForEach-Object { [W]::Text($_).Replace("&", "") }
+        if ($texts -contains "Finish") { Shot $shot; return }
+        if ($texts -contains "Continue") { "  asked about the running program"; Shot "$shot-running"; Click "Continue" }
+        Start-Sleep -Milliseconds 100
+    }
+    Shot "missing"
+    throw "The wizard does not finish"
+}
 function Shot($name) {
     $d = [W]::Dialogs() | Select-Object -First 1
     if (-not $d) { $s = [Windows.Forms.SystemInformation]::VirtualScreen; $x, $y, $w, $h = $s.X, $s.Y, $s.Width, $s.Height }
@@ -97,16 +108,25 @@ Click "I understand and accept"; Click "Next >"
 [void](Find "Install"); Shot "3-options"
 Click "Basic: larger, several pages"; Click "Launch at startup*"; Click "Create a desktop shortcut"; Shot "4-options-changed"
 $t = [Diagnostics.Stopwatch]::StartNew()
-Click "Install"; [void](Find "Finish"); "from Install to Finish: {0:n1} s" -f $t.Elapsed.TotalSeconds
-Shot "5-finish"; Click "Finish"
+Click "Install"; Finish "5-finish"; "from Install to Finish: {0:n1} s" -f $t.Elapsed.TotalSeconds
+Click "Finish"
 $p.WaitForExit(20000) | Out-Null
 State $version "basic" "0" "1"
 Start-Sleep 4
 Check "program was launched" ([bool](Get-Process TPFanCtrl3 -ErrorAction SilentlyContinue))
-$p = Start-Process msiexec "/i `"$new`"" -PassThru
+$p = Start-Process msiexec "/i `"$new`" /l*v `"$out\wizard-remove.log`"" -PassThru
 [void](Find "Remove"); Shot "6-maintenance"; Click "Remove"
-[void](Find "Finish"); Shot "7-removed"; Click "Finish"
+Finish "7-removed"; Click "Finish"
 $p.WaitForExit(20000) | Out-Null
 Gone
 Check "program was closed" (-not (Get-Process TPFanCtrl3 -ErrorAction SilentlyContinue))
+
+"wizard, update while the program is running"
+Msi "old-running" "/i `"$old`""
+Start-Process "$app\TPFanCtrl3.exe"; Start-Sleep 4
+$p = Start-Process msiexec "/i `"$new`" /l*v `"$out\wizard-update.log`"" -PassThru
+Click "Next >"; Click "I understand and accept"; Click "Next >"; Click "Install"
+Finish "8-updated"; Click "Finish"
+$p.WaitForExit(20000) | Out-Null
+State $version "pro" "1" "0"
 if ($failed) { exit 1 }

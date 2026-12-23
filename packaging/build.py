@@ -20,7 +20,7 @@ EXE = f"target/{TARGET}/release/TPFanCtrl3.exe"
 
 # Checks that do not fit, on purpose:
 SUPPRESSED = [
-    "ICE20",  # no wizard for administrative installations, and Windows' own box for files in use
+    "ICE20",  # no wizard for administrative installations
     "ICE34",  # LAYOUT gets its default while running, to tell a choice on the command line from none
     "ICE38", "ICE43", "ICE57",  # the shortcuts are for all users
     "ICE61",  # a rebuild of the same version replaces the installed one

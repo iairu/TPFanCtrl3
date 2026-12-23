@@ -90,12 +90,12 @@
       </Dialog>
 
       <Dialog Id="MaintenanceDlg" Width="370" Height="270" Title="$(Setup)">
-        <Control Id="Repair" Type="PushButton" X="135" Y="160" Width="90" Height="20" Default="yes" ElevationShield="yes" Text="&amp;Repair">
+        <Control Id="Repair" Type="PushButton" X="168" Y="243" Width="62" Height="17" Default="yes" ElevationShield="yes" Text="&amp;Repair">
           <Publish Event="ReinstallMode" Value="omus" />
           <Publish Event="Reinstall" Value="ALL" />
           <Publish Event="EndDialog" Value="Return" />
         </Control>
-        <Control Id="Remove" Type="PushButton" X="235" Y="160" Width="90" Height="20" ElevationShield="yes" Text="Re&amp;move">
+        <Control Id="Remove" Type="PushButton" X="230" Y="243" Width="62" Height="17" ElevationShield="yes" Text="Re&amp;move">
           <Publish Event="Remove" Value="ALL" />
           <Publish Event="EndDialog" Value="Return" />
         </Control>
@@ -176,16 +176,28 @@
         <Control Id="New" Type="PushButton" X="261" Y="23" Width="28" Height="16" Text="New"><Publish Event="DirectoryListNew" Value="0" /></Control>
         <Control Id="List" Type="DirectoryList" X="15" Y="44" Width="274" Height="110" Property="_BrowseProperty" Sunken="yes" Indirect="yes" />
       </Dialog>
-      <!-- Windows Installer prescribes these control names and lines the buttons up itself. -->
+      <!-- Windows Installer shows this one by its name, when the program is running. -->
+      <Dialog Id="FilesInUse" Width="370" Height="270" Title="$(Setup)" KeepModeless="yes">
+        <Control Id="Continue" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="&amp;Continue"><Publish Event="EndDialog" Value="Ignore" /></Control>
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel"><Publish Event="EndDialog" Value="Exit" /></Control>
+        <Control Id="Banner" Type="Bitmap" X="0" Y="0" Width="370" Height="44" Text="ArtBanner" />
+        <Control Id="Title" Type="Text" X="15" Y="7" Width="300" Height="15" Transparent="yes" NoPrefix="yes" Text="{\DarkTitle}[ProductName] is running" />
+        <Control Id="Subtitle" Type="Text" X="15" Y="23" Width="300" Height="14" Transparent="yes" NoPrefix="yes" Text="{\Dark}Setup closes it for you. The firmware controls the fan meanwhile." />
+        <Control Id="Text" Type="Text" X="20" Y="60" Width="330" Height="20" Text="Click Continue. If another program is listed here, close it first." />
+        <Control Id="List" Type="ListBox" X="20" Y="84" Width="330" Height="100" Property="FileInUseProcess" Sunken="yes" TabSkip="yes" />
+        <Control Id="Rule" Type="Line" X="0" Y="234" Width="370" Height="0" />
+      </Dialog>
+      <!-- Windows Installer prescribes these control names, lines the buttons up itself, and leaves out those
+           that an error does not need, so the tab order must not lead to them. -->
       <Dialog Id="ErrorDlg" Width="270" Height="105" Title="$(Setup)" ErrorDialog="yes">
         <Control Id="ErrorText" Type="Text" X="20" Y="15" Width="230" Height="55" NoPrefix="yes" TabSkip="no" Text="Information text" />
-        <Control Id="A" Type="PushButton" X="100" Y="80" Width="56" Height="17" Text="Abort"><Publish Event="EndDialog" Value="ErrorAbort" /></Control>
-        <Control Id="C" Type="PushButton" X="100" Y="80" Width="56" Height="17" Text="Cancel"><Publish Event="EndDialog" Value="ErrorCancel" /></Control>
-        <Control Id="I" Type="PushButton" X="100" Y="80" Width="56" Height="17" Text="Ignore"><Publish Event="EndDialog" Value="ErrorIgnore" /></Control>
-        <Control Id="N" Type="PushButton" X="100" Y="80" Width="56" Height="17" Text="No"><Publish Event="EndDialog" Value="ErrorNo" /></Control>
-        <Control Id="O" Type="PushButton" X="100" Y="80" Width="56" Height="17" Text="OK"><Publish Event="EndDialog" Value="ErrorOk" /></Control>
-        <Control Id="R" Type="PushButton" X="100" Y="80" Width="56" Height="17" Text="Retry"><Publish Event="EndDialog" Value="ErrorRetry" /></Control>
-        <Control Id="Y" Type="PushButton" X="100" Y="80" Width="56" Height="17" Text="Yes"><Publish Event="EndDialog" Value="ErrorYes" /></Control>
+        <Control Id="A" Type="PushButton" X="100" Y="80" Width="56" Height="17" TabSkip="yes" Text="Abort"><Publish Event="EndDialog" Value="ErrorAbort" /></Control>
+        <Control Id="C" Type="PushButton" X="100" Y="80" Width="56" Height="17" TabSkip="yes" Text="Cancel"><Publish Event="EndDialog" Value="ErrorCancel" /></Control>
+        <Control Id="I" Type="PushButton" X="100" Y="80" Width="56" Height="17" TabSkip="yes" Text="Ignore"><Publish Event="EndDialog" Value="ErrorIgnore" /></Control>
+        <Control Id="N" Type="PushButton" X="100" Y="80" Width="56" Height="17" TabSkip="yes" Text="No"><Publish Event="EndDialog" Value="ErrorNo" /></Control>
+        <Control Id="O" Type="PushButton" X="100" Y="80" Width="56" Height="17" TabSkip="yes" Text="OK"><Publish Event="EndDialog" Value="ErrorOk" /></Control>
+        <Control Id="R" Type="PushButton" X="100" Y="80" Width="56" Height="17" TabSkip="yes" Text="Retry"><Publish Event="EndDialog" Value="ErrorRetry" /></Control>
+        <Control Id="Y" Type="PushButton" X="100" Y="80" Width="56" Height="17" TabSkip="yes" Text="Yes"><Publish Event="EndDialog" Value="ErrorYes" /></Control>
       </Dialog>
 
       <InstallUISequence>
