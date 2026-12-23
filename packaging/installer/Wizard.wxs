@@ -1,0 +1,201 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The wizard: welcome, notice, options, progress, finish. Pages are 370 x 270 dialog units; the first and last carry
+     the full artwork, the others a banner. assets/render.py draws the pictures. -->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <?define Setup = "[ProductName] Setup" ?>
+  <Fragment>
+    <Binary Id="ArtDialog" SourceFile="packaging/installer/art/dialog.bmp" />
+    <Binary Id="ArtBanner" SourceFile="packaging/installer/art/banner.bmp" />
+    <Binary Id="ArtPro" SourceFile="packaging/installer/art/layout-pro.bmp" />
+    <Binary Id="ArtBasic" SourceFile="packaging/installer/art/layout-basic.bmp" />
+    <Property Id="LAUNCHAPP" Value="1" />
+
+    <UI Id="Wizard">
+      <TextStyle Id="Normal" FaceName="Segoe UI" Size="8" />
+      <TextStyle Id="Head" FaceName="Segoe UI" Size="8" Bold="yes" />
+      <TextStyle Id="Dark" FaceName="Segoe UI" Size="8" Red="200" Green="200" Blue="200" />
+      <TextStyle Id="DarkTitle" FaceName="Segoe UI" Size="10" Bold="yes" Red="230" Green="230" Blue="230" />
+      <TextStyle Id="DarkBig" FaceName="Segoe UI" Size="14" Red="230" Green="230" Blue="230" />
+      <Property Id="DefaultUIFont" Value="Normal" />
+      <Property Id="ErrorDialog" Value="ErrorDlg" />
+      <UIText Id="bytes" Value="bytes" /><UIText Id="KB" Value="KB" /><UIText Id="MB" Value="MB" /><UIText Id="GB" Value="GB" />
+      <UIText Id="NewFolder" Value="New folder|New folder" />
+
+      <Dialog Id="WelcomeDlg" Width="370" Height="270" Title="$(Setup)">
+        <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="&amp;Next &gt;">
+          <Publish Event="NewDialog" Value="NoticeDlg" />
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel">
+          <Publish Event="SpawnDialog" Value="CancelDlg" />
+        </Control>
+        <Control Id="Art" Type="Bitmap" X="0" Y="0" Width="370" Height="234" Text="ArtDialog" />
+        <Control Id="Title" Type="Text" X="135" Y="22" Width="225" Height="40" Transparent="yes" NoPrefix="yes" Text="{\DarkBig}Welcome to [ProductName] [ProductVersion]" />
+        <Control Id="Body" Type="Text" X="135" Y="70" Width="220" Height="150" Transparent="yes" NoPrefix="yes"
+                 Text="{\Dark}This wizard installs [ProductName] on your computer.&#13;&#10;&#13;&#10;An older version is replaced; your profiles and settings are kept.&#13;&#10;&#13;&#10;Click Next to continue." />
+        <Control Id="Rule" Type="Line" X="0" Y="234" Width="370" Height="0" />
+      </Dialog>
+
+      <Dialog Id="NoticeDlg" Width="370" Height="270" Title="$(Setup)">
+        <Control Id="Accept" Type="CheckBox" X="20" Y="207" Width="330" Height="16" Property="ACCEPTED" CheckBoxValue="1" Text="I &amp;understand and accept" />
+        <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="&lt; &amp;Back">
+          <Publish Event="NewDialog" Value="WelcomeDlg" />
+        </Control>
+        <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="&amp;Next &gt;" DisableCondition="NOT ACCEPTED" EnableCondition="ACCEPTED">
+          <Publish Event="NewDialog" Value="OptionsDlg" Condition="ACCEPTED" />
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel">
+          <Publish Event="SpawnDialog" Value="CancelDlg" />
+        </Control>
+        <Control Id="Notice" Type="ScrollableText" X="20" Y="56" Width="330" Height="142" Sunken="yes">
+          <Text SourceFile="packaging/installer/notice.rtf" />
+        </Control>
+        <Control Id="Banner" Type="Bitmap" X="0" Y="0" Width="370" Height="44" Text="ArtBanner" />
+        <Control Id="Title" Type="Text" X="15" Y="7" Width="300" Height="15" Transparent="yes" NoPrefix="yes" Text="{\DarkTitle}Licence and safety notice" />
+        <Control Id="Subtitle" Type="Text" X="15" Y="23" Width="300" Height="14" Transparent="yes" NoPrefix="yes" Text="{\Dark}Please read this before you continue." />
+        <Control Id="Rule" Type="Line" X="0" Y="234" Width="370" Height="0" />
+      </Dialog>
+
+      <Dialog Id="OptionsDlg" Width="370" Height="270" Title="$(Setup)" TrackDiskSpace="yes">
+        <Control Id="Layout" Type="RadioButtonGroup" X="20" Y="50" Width="330" Height="14" Property="LAYOUT">
+          <RadioButtonGroup Property="LAYOUT">
+            <RadioButton Value="pro" X="0" Y="0" Width="160" Height="14" Text="&amp;Professional: one dense page" />
+            <RadioButton Value="basic" X="170" Y="0" Width="160" Height="14" Text="B&amp;asic: larger, several pages" />
+          </RadioButtonGroup>
+        </Control>
+        <Control Id="Startup" Type="CheckBox" X="20" Y="151" Width="330" Height="13" Property="STARTUP" CheckBoxValue="1" Text="&amp;Launch at startup (recommended, starts in the tray)" />
+        <Control Id="Desktop" Type="CheckBox" X="20" Y="167" Width="330" Height="13" Property="DESKTOPSHORTCUT" CheckBoxValue="1" Text="Create a &amp;desktop shortcut" />
+        <Control Id="FolderLabel" Type="Text" X="20" Y="188" Width="330" Height="10" Text="Install &amp;to:" />
+        <Control Id="Folder" Type="PathEdit" X="20" Y="199" Width="262" Height="17" Property="INSTALLDIR" />
+        <Control Id="Browse" Type="PushButton" X="288" Y="199" Width="62" Height="17" Text="B&amp;rowse...">
+          <Publish Property="_BrowseProperty" Value="INSTALLDIR" />
+          <Publish Event="SpawnDialog" Value="BrowseDlg" />
+        </Control>
+        <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="&lt; &amp;Back">
+          <Publish Event="NewDialog" Value="NoticeDlg" />
+        </Control>
+        <Control Id="Install" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" ElevationShield="yes" Text="&amp;Install">
+          <Publish Event="SetTargetPath" Value="INSTALLDIR" />
+          <Publish Event="EndDialog" Value="Return" Condition="OutOfDiskSpace &lt;&gt; 1" />
+          <Publish Event="SpawnDialog" Value="DiskDlg" Condition="OutOfDiskSpace = 1" />
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel">
+          <Publish Event="SpawnDialog" Value="CancelDlg" />
+        </Control>
+        <Control Id="PicPro" Type="Bitmap" X="20" Y="66" Width="132" Height="78" Text="ArtPro" />
+        <Control Id="PicBasic" Type="Bitmap" X="190" Y="66" Width="132" Height="78" Text="ArtBasic" />
+        <Control Id="Banner" Type="Bitmap" X="0" Y="0" Width="370" Height="44" Text="ArtBanner" />
+        <Control Id="Title" Type="Text" X="15" Y="7" Width="300" Height="15" Transparent="yes" NoPrefix="yes" Text="{\DarkTitle}Options" />
+        <Control Id="Subtitle" Type="Text" X="15" Y="23" Width="300" Height="14" Transparent="yes" NoPrefix="yes" Text="{\Dark}Layout and startup can be changed later in the settings." />
+        <Control Id="Rule" Type="Line" X="0" Y="234" Width="370" Height="0" />
+      </Dialog>
+
+      <Dialog Id="MaintenanceDlg" Width="370" Height="270" Title="$(Setup)">
+        <Control Id="Repair" Type="PushButton" X="135" Y="160" Width="90" Height="20" Default="yes" ElevationShield="yes" Text="&amp;Repair">
+          <Publish Event="ReinstallMode" Value="omus" />
+          <Publish Event="Reinstall" Value="ALL" />
+          <Publish Event="EndDialog" Value="Return" />
+        </Control>
+        <Control Id="Remove" Type="PushButton" X="235" Y="160" Width="90" Height="20" ElevationShield="yes" Text="Re&amp;move">
+          <Publish Event="Remove" Value="ALL" />
+          <Publish Event="EndDialog" Value="Return" />
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel">
+          <Publish Event="SpawnDialog" Value="CancelDlg" />
+        </Control>
+        <Control Id="Art" Type="Bitmap" X="0" Y="0" Width="370" Height="234" Text="ArtDialog" />
+        <Control Id="Title" Type="Text" X="135" Y="22" Width="225" Height="40" Transparent="yes" NoPrefix="yes" Text="{\DarkBig}[ProductName] is already installed" />
+        <Control Id="Body" Type="Text" X="135" Y="70" Width="220" Height="80" Transparent="yes" NoPrefix="yes"
+                 Text="{\Dark}Repair restores missing or damaged files.&#13;&#10;&#13;&#10;Remove uninstalls the program. Your profiles stay in ProgramData." />
+        <Control Id="Rule" Type="Line" X="0" Y="234" Width="370" Height="0" />
+      </Dialog>
+
+      <Dialog Id="ProgressDlg" Width="370" Height="270" Title="$(Setup)" Modeless="yes">
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Default="yes" Cancel="yes" Text="Cancel">
+          <Publish Event="SpawnDialog" Value="CancelDlg" />
+        </Control>
+        <Control Id="Banner" Type="Bitmap" X="0" Y="0" Width="370" Height="44" Text="ArtBanner" />
+        <Control Id="Title" Type="Text" X="15" Y="7" Width="300" Height="15" Transparent="yes" NoPrefix="yes" Text="{\DarkTitle}Please wait" />
+        <Control Id="Subtitle" Type="Text" X="15" Y="23" Width="300" Height="14" Transparent="yes" NoPrefix="yes" Text="{\Dark}Setup is working. This takes only a few seconds." />
+        <Control Id="Action" Type="Text" X="20" Y="100" Width="330" Height="12"><Subscribe Event="ActionText" Attribute="Text" /></Control>
+        <Control Id="Bar" Type="ProgressBar" X="20" Y="116" Width="330" Height="10" ProgressBlocks="no" Text="Progress"><Subscribe Event="SetProgress" Attribute="Progress" /></Control>
+        <Control Id="Rule" Type="Line" X="0" Y="234" Width="370" Height="0" />
+      </Dialog>
+
+      <Dialog Id="FinishDlg" Width="370" Height="270" Title="$(Setup)">
+        <Control Id="Finish" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Cancel="yes" Text="&amp;Finish">
+          <Publish Event="DoAction" Value="LaunchApp" Condition="LAUNCHAPP = &quot;1&quot; AND NOT Installed" />
+          <Publish Event="EndDialog" Value="Return" />
+        </Control>
+        <Control Id="Launch" Type="CheckBox" X="12" Y="245" Width="160" Height="14" Property="LAUNCHAPP" CheckBoxValue="1" Text="&amp;Launch [ProductName] now" HideCondition="Installed" />
+        <Control Id="Art" Type="Bitmap" X="0" Y="0" Width="370" Height="234" Text="ArtDialog" />
+        <Control Id="Title" Type="Text" X="135" Y="22" Width="225" Height="40" Transparent="yes" NoPrefix="yes" Text="{\DarkBig}Setup is complete" />
+        <Control Id="Body" Type="Text" X="135" Y="70" Width="220" Height="150" Transparent="yes" NoPrefix="yes"
+                 Text="{\Dark}Click Finish to close the wizard.&#13;&#10;&#13;&#10;To reach the fan controller, [ProductName] uses the free TVicPort driver. If you do not have it yet, the program shows a button that takes you to its download." />
+        <Control Id="Rule" Type="Line" X="0" Y="234" Width="370" Height="0" />
+      </Dialog>
+
+      <Dialog Id="CancelledDlg" Width="370" Height="270" Title="$(Setup)">
+        <Control Id="Finish" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Cancel="yes" Text="&amp;Finish"><Publish Event="EndDialog" Value="Exit" /></Control>
+        <Control Id="Art" Type="Bitmap" X="0" Y="0" Width="370" Height="234" Text="ArtDialog" />
+        <Control Id="Title" Type="Text" X="135" Y="22" Width="225" Height="40" Transparent="yes" NoPrefix="yes" Text="{\DarkBig}Setup was cancelled" />
+        <Control Id="Body" Type="Text" X="135" Y="70" Width="220" Height="150" Transparent="yes" NoPrefix="yes" Text="{\Dark}Nothing was changed on your computer." />
+        <Control Id="Rule" Type="Line" X="0" Y="234" Width="370" Height="0" />
+      </Dialog>
+      <Dialog Id="FailedDlg" Width="370" Height="270" Title="$(Setup)">
+        <Control Id="Finish" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Cancel="yes" Text="&amp;Finish"><Publish Event="EndDialog" Value="Exit" /></Control>
+        <Control Id="Art" Type="Bitmap" X="0" Y="0" Width="370" Height="234" Text="ArtDialog" />
+        <Control Id="Title" Type="Text" X="135" Y="22" Width="225" Height="40" Transparent="yes" NoPrefix="yes" Text="{\DarkBig}Setup did not finish" />
+        <Control Id="Body" Type="Text" X="135" Y="70" Width="220" Height="150" Transparent="yes" NoPrefix="yes"
+                 Text="{\Dark}An error stopped the installation and all changes were undone.&#13;&#10;&#13;&#10;Please run the installer again." />
+        <Control Id="Rule" Type="Line" X="0" Y="234" Width="370" Height="0" />
+      </Dialog>
+
+      <!-- Small boxes. -->
+      <Dialog Id="CancelDlg" Width="260" Height="85" Title="$(Setup)">
+        <Control Id="No" Type="PushButton" X="132" Y="57" Width="56" Height="17" Default="yes" Cancel="yes" Text="&amp;No"><Publish Event="EndDialog" Value="Return" /></Control>
+        <Control Id="Yes" Type="PushButton" X="72" Y="57" Width="56" Height="17" Text="&amp;Yes"><Publish Event="EndDialog" Value="Exit" /></Control>
+        <Control Id="Text" Type="Text" X="20" Y="18" Width="220" Height="24" Text="Do you want to cancel the installation of [ProductName]?" />
+      </Dialog>
+      <Dialog Id="DiskDlg" Width="260" Height="85" Title="$(Setup)">
+        <Control Id="OK" Type="PushButton" X="102" Y="57" Width="56" Height="17" Default="yes" Cancel="yes" Text="OK"><Publish Event="EndDialog" Value="Return" /></Control>
+        <Control Id="Text" Type="Text" X="20" Y="18" Width="220" Height="30" Text="There is not enough free space on the selected drive. Please choose another folder." />
+      </Dialog>
+      <Dialog Id="BrowseDlg" Width="300" Height="220" Title="$(Setup)">
+        <Control Id="PathEdit" Type="PathEdit" X="15" Y="162" Width="274" Height="18" Property="_BrowseProperty" Indirect="yes" />
+        <Control Id="OK" Type="PushButton" X="172" Y="192" Width="56" Height="17" Default="yes" Text="OK">
+          <Publish Event="SetTargetPath" Value="[_BrowseProperty]" />
+          <Publish Event="EndDialog" Value="Return" />
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="233" Y="192" Width="56" Height="17" Cancel="yes" Text="Cancel">
+          <Publish Event="Reset" Value="0" />
+          <Publish Event="EndDialog" Value="Return" />
+        </Control>
+        <Control Id="ComboLabel" Type="Text" X="15" Y="12" Width="200" Height="10" Text="&amp;Look in:" />
+        <Control Id="Combo" Type="DirectoryCombo" X="15" Y="24" Width="215" Height="80" Property="_BrowseProperty" Indirect="yes" Fixed="yes" Remote="yes" />
+        <Control Id="Up" Type="PushButton" X="235" Y="23" Width="24" Height="16" Text="Up"><Publish Event="DirectoryListUp" Value="0" /></Control>
+        <Control Id="New" Type="PushButton" X="261" Y="23" Width="28" Height="16" Text="New"><Publish Event="DirectoryListNew" Value="0" /></Control>
+        <Control Id="List" Type="DirectoryList" X="15" Y="44" Width="274" Height="110" Property="_BrowseProperty" Sunken="yes" Indirect="yes" />
+      </Dialog>
+      <!-- Windows Installer prescribes these control names and lines the buttons up itself. -->
+      <Dialog Id="ErrorDlg" Width="270" Height="105" Title="$(Setup)" ErrorDialog="yes">
+        <Control Id="ErrorText" Type="Text" X="20" Y="15" Width="230" Height="55" NoPrefix="yes" Text="Information text" />
+        <Control Id="A" Type="PushButton" X="100" Y="80" Width="56" Height="17" Text="Abort"><Publish Event="EndDialog" Value="ErrorAbort" /></Control>
+        <Control Id="C" Type="PushButton" X="100" Y="80" Width="56" Height="17" Text="Cancel"><Publish Event="EndDialog" Value="ErrorCancel" /></Control>
+        <Control Id="I" Type="PushButton" X="100" Y="80" Width="56" Height="17" Text="Ignore"><Publish Event="EndDialog" Value="ErrorIgnore" /></Control>
+        <Control Id="N" Type="PushButton" X="100" Y="80" Width="56" Height="17" Text="No"><Publish Event="EndDialog" Value="ErrorNo" /></Control>
+        <Control Id="O" Type="PushButton" X="100" Y="80" Width="56" Height="17" Text="OK"><Publish Event="EndDialog" Value="ErrorOk" /></Control>
+        <Control Id="R" Type="PushButton" X="100" Y="80" Width="56" Height="17" Text="Retry"><Publish Event="EndDialog" Value="ErrorRetry" /></Control>
+        <Control Id="Y" Type="PushButton" X="100" Y="80" Width="56" Height="17" Text="Yes"><Publish Event="EndDialog" Value="ErrorYes" /></Control>
+      </Dialog>
+
+      <InstallUISequence>
+        <Show Dialog="WelcomeDlg" After="CostFinalize" Condition="NOT Installed" />
+        <Show Dialog="MaintenanceDlg" After="WelcomeDlg" Condition="Installed" />
+        <Show Dialog="ProgressDlg" After="MaintenanceDlg" />
+        <Show Dialog="FinishDlg" OnExit="success" />
+        <Show Dialog="CancelledDlg" OnExit="cancel" />
+        <Show Dialog="FailedDlg" OnExit="error" />
+      </InstallUISequence>
+    </UI>
+  </Fragment>
+</Wix>

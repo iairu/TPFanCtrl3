@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The installer, for the WiX Toolset 5. Built by packaging/build.py; paths are relative to the repository. -->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <!-- The upgrade code and the component GUIDs identify the product across versions: never change them. -->
+  <Package Name="TPFanCtrl3" Manufacturer="TPFanCtrl3" Version="$(Version)" Language="1033" UpgradeCode="7C1D1D1E-6C0B-4C0E-9C57-3B7B0A5E33F3"
+           Scope="perMachine" InstallerVersion="500" Compressed="yes">
+    <SummaryInformation Description="TPFanCtrl3 $(Version)" Manufacturer="TPFanCtrl3" />
+    <!-- A rebuild of the same version replaces the installed one too, instead of sitting beside it. -->
+    <MajorUpgrade DowngradeErrorMessage="A newer version of TPFanCtrl3 is already installed." AllowSameVersionUpgrades="yes" />
+    <MediaTemplate EmbedCab="yes" />
+
+    <!-- No system restore point (1), simple disk space check (2), fewer progress messages (4). The restore point alone
+         can take far longer than copying these few files. -->
+    <Property Id="MSIFASTINSTALL" Value="7" />
+    <!-- The program quits by itself when asked (see QuitApp), so there is no need to search for files in use. -->
+    <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable" />
+
+    <Icon Id="App.ico" SourceFile="assets/app.ico" />
+    <Property Id="ARPPRODUCTICON" Value="App.ico" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+    <Property Id="ARPCOMMENTS" Value="Fan control for business laptops" />
+
+    <!-- Choices: LAYOUT = pro | basic, STARTUP = 1 | 0, DESKTOPSHORTCUT = 1, INSTALLDIR. An update starts from the previous ones. -->
+    <Property Id="LAYOUT" Secure="yes" />
+    <Property Id="STARTUP" Secure="yes" />
+    <Property Id="DESKTOPSHORTCUT" Secure="yes" />
+    <Property Id="INSTALLDIR" Secure="yes" />
+    <Property Id="STARTUPVALUE" Value="0" />
+    <Property Id="DESKTOPVALUE" Value="0" />
+    <Property Id="PREV_DIR"><RegistrySearch Id="PrevDir" Root="HKLM" Key="Software\TPFanCtrl3" Name="InstallDir" Type="raw" /></Property>
+    <Property Id="PREV_LAYOUT"><RegistrySearch Id="PrevLayout" Root="HKLM" Key="Software\TPFanCtrl3" Name="Layout" Type="raw" /></Property>
+    <Property Id="PREV_STARTUP"><RegistrySearch Id="PrevStartup" Root="HKLM" Key="Software\TPFanCtrl3" Name="Startup" Type="raw" /></Property>
+    <Property Id="PREV_DESKTOP"><RegistrySearch Id="PrevDesktop" Root="HKLM" Key="Software\TPFanCtrl3" Name="Desktop" Type="raw" /></Property>
+    <!-- Only in the first sequence that runs, or an unticked box would be ticked again after the wizard. -->
+    <SetProperty Action="KeepDir" Id="INSTALLDIR" Value="[PREV_DIR]" After="AppSearch" Sequence="first" Condition="PREV_DIR AND NOT INSTALLDIR" />
+    <SetProperty Action="KeepLayout" Id="LAYOUT" Value="[PREV_LAYOUT]" After="KeepDir" Sequence="first" Condition="NOT LAYOUT AND (PREV_LAYOUT = &quot;pro&quot; OR PREV_LAYOUT = &quot;basic&quot;)" />
+    <SetProperty Action="DefaultLayout" Id="LAYOUT" Value="pro" After="KeepLayout" Sequence="first" Condition="NOT LAYOUT" />
+    <SetProperty Action="KeepStartup" Id="STARTUP" Value="1" After="DefaultLayout" Sequence="first" Condition="NOT STARTUP AND PREV_STARTUP &lt;&gt; &quot;0&quot;" />
+    <SetProperty Action="KeepDesktop" Id="DESKTOPSHORTCUT" Value="1" After="KeepStartup" Sequence="first" Condition="NOT DESKTOPSHORTCUT AND PREV_DESKTOP = &quot;1&quot;" />
+    <SetProperty Action="StartupOn" Id="STARTUPVALUE" Value="1" After="CostFinalize" Sequence="execute" Condition="STARTUP = &quot;1&quot;" />
+    <SetProperty Action="DesktopOn" Id="DESKTOPVALUE" Value="1" After="StartupOn" Sequence="execute" Condition="DESKTOPSHORTCUT = &quot;1&quot;" />
+
+    <StandardDirectory Id="ProgramFilesFolder">
+      <Directory Id="INSTALLDIR" Name="TPFanCtrl3">
+        <Component Id="Program" Guid="0E2A5B7C-61E5-4B26-8E0E-6E5C2C6A1B01">
+          <File Id="MainExe" Source="$(Exe)" Name="TPFanCtrl3.exe" KeyPath="yes" />
+          <File Id="EcModule" Source="packaging/driver/LpcACPIEC.bin" />
+          <File Id="License" Source="LICENSE" Name="LICENSE.txt" />
+          <File Id="ThirdParty" Source="packaging/THIRD-PARTY.txt" />
+          <File Id="Lgpl" Source="packaging/driver/COPYING" Name="LGPL-2.1.txt" />
+        </Component>
+        <Component Id="Settings" Guid="0E2A5B7C-61E5-4B26-8E0E-6E5C2C6A1B02">
+          <RegistryKey Root="HKLM" Key="Software\TPFanCtrl3">
+            <RegistryValue Name="InstallDir" Type="string" Value="[INSTALLDIR]" KeyPath="yes" />
+            <RegistryValue Name="Layout" Type="string" Value="[LAYOUT]" />
+            <RegistryValue Name="Startup" Type="string" Value="[STARTUPVALUE]" />
+            <RegistryValue Name="Desktop" Type="string" Value="[DESKTOPVALUE]" />
+          </RegistryKey>
+        </Component>
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Component Id="StartMenu" Guid="0E2A5B7C-61E5-4B26-8E0E-6E5C2C6A1B03">
+        <Shortcut Id="StartShortcut" Name="TPFanCtrl3" Target="[INSTALLDIR]TPFanCtrl3.exe" Icon="App.ico" WorkingDirectory="INSTALLDIR" />
+        <RegistryValue Root="HKLM" Key="Software\TPFanCtrl3" Name="StartMenu" Type="string" Value="1" KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+    <StandardDirectory Id="DesktopFolder">
+      <Component Id="Desktop" Guid="0E2A5B7C-61E5-4B26-8E0E-6E5C2C6A1B04" Condition="DESKTOPSHORTCUT = &quot;1&quot;">
+        <Shortcut Id="DesktopShortcut" Name="TPFanCtrl3" Target="[INSTALLDIR]TPFanCtrl3.exe" Icon="App.ico" WorkingDirectory="INSTALLDIR" />
+        <RegistryValue Root="HKLM" Key="Software\TPFanCtrl3" Name="DesktopLink" Type="string" Value="1" KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+    <Feature Id="Main" Title="TPFanCtrl3">
+      <ComponentRef Id="Program" /><ComponentRef Id="Settings" /><ComponentRef Id="StartMenu" /><ComponentRef Id="Desktop" />
+    </Feature>
+
+    <!-- Maintenance switches of the program itself. They run elevated and never fail the installation. -->
+    <CustomAction Id="QuitApp" FileRef="MainExe" ExeCommand="--quit" Execute="deferred" Impersonate="no" Return="ignore" />
+    <CustomAction Id="RemoveStartup" FileRef="MainExe" ExeCommand="--remove-startup" Execute="deferred" Impersonate="no" Return="ignore" />
+    <CustomAction Id="InstallStartup" FileRef="MainExe" ExeCommand="--install-startup [UserSID]" Execute="deferred" Impersonate="no" Return="ignore" />
+    <!-- Through Explorer: the wizard is not elevated and cannot start an elevated program directly. -->
+    <CustomAction Id="LaunchApp" Directory="INSTALLDIR" ExeCommand="&quot;[WindowsFolder]explorer.exe&quot; &quot;[INSTALLDIR]TPFanCtrl3.exe&quot;" Return="asyncNoWait" />
+    <InstallExecuteSequence>
+      <Custom Action="QuitApp" After="InstallInitialize" Condition="Installed" />
+      <Custom Action="RemoveStartup" After="QuitApp" Condition="REMOVE = &quot;ALL&quot;" />
+      <Custom Action="InstallStartup" Before="InstallFinalize" Condition="STARTUP = &quot;1&quot; AND NOT REMOVE" />
+    </InstallExecuteSequence>
+
+    <UIRef Id="Wizard" />
+  </Package>
+</Wix>

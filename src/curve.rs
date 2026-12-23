@@ -67,6 +67,35 @@ pub fn step(points: &[Point], temp: i32, active: Option<usize>) -> Option<usize>
     Some(lower.unwrap_or(cur))
 }
 
+/// Keeps the fan from following every flicker of the temperature. Processors jump by 20 degrees and back within
+/// a second; a curve that reacts to each reading makes the fan speed up and slow down all the time.
+#[derive(Default)]
+pub struct Steady { smooth: Option<f32>, held: f32 }
+
+impl Steady {
+    /// Seconds in which the smoothed temperature covers two thirds of a jump.
+    const RISE: f32 = 8.0;
+    const FALL: f32 = 15.0;
+    /// Seconds for which a level is kept before a lower one may follow.
+    const HOLD: f32 = 20.0;
+    /// From here on every reading counts at once.
+    pub const HOT: i32 = 85;
+
+    /// Like `step`, `dt` seconds after the last call.
+    pub fn step(&mut self, points: &[Point], temp: i32, active: Option<usize>, dt: f32) -> Option<usize> {
+        let t = temp as f32;
+        let old = self.smooth.filter(|_| active.is_some()).unwrap_or(t);
+        let s = old + (t - old) * (1.0 - (-dt / if t > old { Self::RISE } else { Self::FALL }).exp());
+        let s = if temp >= Self::HOT { s.max(t) } else { s };
+        self.smooth = Some(s);
+        self.held += dt;
+        let next = step(points, s.round() as i32, active);
+        if next < active && self.held < Self::HOLD { return active }
+        if next != active { self.held = 0.0 }
+        next
+    }
+}
+
 /// Sort points and force levels to never fall with rising temperature.
 pub fn normalise(points: &mut Vec<Point>) {
     points.sort_by_key(|p| p.temp);
@@ -113,6 +142,39 @@ mod tests {
         let d = [Point { temp: 50, level: 0, up: 0, down: 5 }, pt(60, 3)];
         assert_eq!(step(&d, 47, Some(1)), Some(1));
         assert_eq!(step(&d, 45, Some(1)), Some(0));
+    }
+    /// Level changes in ten minutes of light work: about 60 degrees, with a short spike every quarter of a minute.
+    fn changes(steady: bool) -> usize {
+        let c = [pt(50, 0), pt(60, 1), pt(70, 2), pt(80, 4), pt(90, 7)];
+        let (mut s, mut at, mut n) = (Steady::default(), None, 0);
+        for i in 0..200 {
+            let t = match i % 5 { 0 => 82, 1 => 66, 2 => 58, 3 => 52, _ => 50 };
+            let next = if steady { s.step(&c, t, at, 3.0) } else { step(&c, t, at) };
+            n += (at.is_some() && next != at) as usize;
+            at = next;
+        }
+        n
+    }
+    #[test]
+    fn steady_ignores_spikes() {
+        assert!(changes(false) > 60, "{}", changes(false));
+        assert!(changes(true) <= 3, "{}", changes(true));
+    }
+    #[test]
+    fn steady_follows_real_load_and_heat() {
+        let mut s = Steady::default();
+        let mut at = s.step(&C, 50, None, 3.0);
+        assert_eq!(at, Some(0));
+        let mut secs = 0;
+        while at != Some(3) { at = s.step(&C, 84, at, 3.0); secs += 3; assert!(secs <= 30) }
+        // Hot: at once.
+        let mut s = Steady::default();
+        s.step(&C, 50, None, 3.0);
+        assert_eq!(s.step(&C, 92, Some(0), 3.0), Some(4));
+        // Down again, but not before the hold time.
+        let (mut at, mut secs) = (Some(4), 0);
+        while at == Some(4) { at = s.step(&C, 40, at, 3.0); secs += 3; assert!(secs < 60) }
+        assert!(secs >= 20);
     }
     #[test]
     fn stale_index_is_reset() {

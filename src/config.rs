@@ -140,6 +140,7 @@ settings! {
     on_top: bool = false;
     lid_firmware: bool = true;      // firmware control while the lid is closed
     hotkeys: bool = false;
+    steady: bool = true;            // smooth the temperature, so that the fan does not follow every spike
     dual_fan: bool = true;
     ext_sensors: bool = true;       // EC registers C0-C3
     twr: bool = false;              // block transfer for sensors (very old machines, legacy driver only)

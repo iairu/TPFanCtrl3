@@ -8,7 +8,7 @@
 //! 4. Unrecognised hardware is never written to unless `force` is set.
 
 use crate::config::*;
-use crate::curve::{self, AUTO};
+use crate::curve::{self, AUTO, rank};
 use crate::ec::{Fan, ReadOptions, Status, satisfied};
 use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -148,6 +148,14 @@ struct Engine<H: Host> {
     critical: bool,
     last_reg: Option<u8>,
     write_failures: u32,
+    steady: curve::Steady,
+    ticked: Instant,
+    /// Times in a row that the second fan had left its level by itself.
+    strays: u32,
+    /// Times the firmware changed the level behind our back.
+    overruled: u32,
+    /// Speeds of the first fan since the level last changed.
+    speeds: Vec<u16>,
     touched: bool,
     dead: bool,
 }
@@ -158,6 +166,7 @@ impl<H: Host> Engine<H> {
             next_open: Instant::now() + Duration::from_secs(cfg.start_delay as u64),
             cfg, host, snap, ec: None, last_open_error: String::new(), errors: 0, point: None,
             curve: Default::default(), held: false, critical: false, last_reg: None, write_failures: 0,
+            steady: Default::default(), ticked: Instant::now(), strays: 0, overruled: 0, speeds: vec![],
             touched: false, dead: false,
         }
     }
@@ -330,7 +339,8 @@ impl<H: Host> Engine<H> {
                         self.curve = (p.id.clone(), p.points.clone());
                         self.point = None;
                     }
-                    self.point = curve::step(&self.curve.1, max, self.point);
+                    let dt = self.ticked.elapsed().as_secs_f32().clamp(0.5, 60.0);
+                    self.point = if self.cfg.steady { self.steady.step(&self.curve.1, max, self.point, dt) } else { curve::step(&self.curve.1, max, self.point) };
                     self.point.map_or(AUTO, |i| self.curve.1[i].level)
                 }
                 _ => AUTO,
@@ -338,8 +348,26 @@ impl<H: Host> Engine<H> {
         };
         if self.cfg.mode != MODE_PROFILE || self.critical || self.held { self.point = None }
 
+        self.ticked = Instant::now();
+
         let mut s = s;
-        if writable && !satisfied(s.fan_reg, target) {
+        // Not every model reports the second fan's level, so stop insisting if setting it does not help.
+        let stray = target & AUTO == 0 && self.strays < 3 && s.fan2_reg.is_some_and(|r| !satisfied(r, target));
+        if writable && s.fan2_reg.is_some() {
+            if !stray { if self.strays < 3 { self.strays = 0 } } else if self.last_reg == Some(target) {
+                self.strays += 1;
+                if self.strays == 1 { self.log(format!("The second fan was at level {} instead of {}. Setting it again.", curve::label(s.fan2_reg.unwrap()), curve::label(target))) }
+                if self.strays == 3 { self.log("The second fan does not keep the level.") }
+            }
+        }
+        if writable && target & AUTO == 0 && self.touched && self.last_reg == Some(target) && !satisfied(s.fan_reg, target) {
+            self.overruled += 1;
+            if self.overruled == 1 || self.overruled % 100 == 0 {
+                self.log(format!("The firmware changed the fan level from {} to {} ({}×). Setting it again.", curve::label(target), curve::label(s.fan_reg), self.overruled));
+            }
+        }
+        if writable { self.watch_speed(target, s.rpm[0]) }
+        if writable && (!satisfied(s.fan_reg, target) || stray) {
             self.touched = true;
             let dual = self.cfg.dual_fan;
             match self.ec.as_mut().unwrap().set_fan(target, dual) {
@@ -375,6 +403,18 @@ impl<H: Host> Engine<H> {
             n.history.push_back((max, s.rpm[0].unwrap_or(0)));
             if n.history.len() > HISTORY { n.history.pop_front(); }
         });
+    }
+
+    /// Notes in the log when the fan does not keep its speed although its level stays the same, which only the firmware can cause.
+    fn watch_speed(&mut self, target: u8, rpm: Option<u16>) {
+        if self.last_reg != Some(target) || target & AUTO != 0 || rank(target) == 0 { self.speeds.clear(); return }
+        self.speeds.extend(rpm);
+        // The first few readings belong to the change of speed, then it takes a minute or so to judge.
+        if self.speeds.len() != 25 { return }
+        let (lo, hi) = self.speeds[5..].iter().fold((u16::MAX, 0), |(a, b), &v| (a.min(v), b.max(v)));
+        if hi as u32 * 100 > lo as u32 * 115 {
+            self.log(format!("Fan 1 varies between {lo} and {hi} rpm although its level stays at {}.", curve::label(target)));
+        }
     }
 
     fn csv(&self, s: &Status, temps: &[Option<i32>; SENSORS], max: i32) {
@@ -429,7 +469,7 @@ mod tests {
         fn append(&self, _: &str, _: &str) {}
     }
     fn setup(known: bool, f: impl FnOnce(&mut Config)) -> (Engine<TestHost>, Io) {
-        let mut cfg = Config::default();
+        let mut cfg = Config { steady: false, ..Default::default() };
         f(&mut cfg);
         let mut ram = vec![0; 256];
         (ram[0x2F], ram[0x78]) = (AUTO, 45);
@@ -478,6 +518,31 @@ mod tests {
         assert_eq!(reg(&io), 2, "recovers by itself");
         io.0.lock().unwrap().dead = true;
         assert!(!e.give_back());
+    }
+    #[test]
+    fn reports_firmware_interference_and_uneven_speed() {
+        let (mut e, io) = setup(true, |c| c.dual_fan = false);
+        heat(&io, 70); e.tick();
+        for i in 0..40 {
+            io.0.lock().unwrap().ram[0x85] = 8 + (i % 4) as u8;
+            if i == 30 { io.0.lock().unwrap().ram[0x2F] = AUTO }
+            e.tick();
+            assert_eq!(reg(&io), 2);
+        }
+        let s = e.snap.lock().unwrap();
+        for text in ["varies between 2048 and 2816 rpm", "firmware changed the fan level from 2 to AUTO (1×)"] {
+            assert_eq!(s.log.iter().filter(|l| l.1.contains(text)).count(), 1, "{text}");
+        }
+    }
+    #[test]
+    fn steady_profile_does_not_follow_a_spike() {
+        let (mut e, io) = setup(true, |c| c.steady = true);
+        heat(&io, 60); e.tick();
+        assert_eq!(reg(&io), 1);
+        heat(&io, 82); e.tick();
+        assert_eq!(reg(&io), 1);
+        heat(&io, 91); e.tick();
+        assert_eq!(reg(&io), 7, "hot counts at once");
     }
     #[test]
     fn unknown_hardware_is_never_written() {

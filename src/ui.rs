@@ -27,7 +27,7 @@ const T_MIN: f32 = 25.0;
 const T_MAX: f32 = 100.0;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Toggle { Startup, Minimized, CloseToTray, OnTop, Lid, Hotkeys, DualFan, ExtSensors, LogFile, LogCsv, Beep, TrayFan }
+pub enum Toggle { Steady, Startup, Minimized, CloseToTray, OnTop, Lid, Hotkeys, DualFan, ExtSensors, LogFile, LogCsv, Beep, TrayFan }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Step { Cycle, ManualExit, Critical }
 
@@ -176,7 +176,7 @@ impl Ui {
         self.control_panel(c, left, s);
 
         // Sensors and settings share the right column; rows shrink on small screens.
-        let rows = SENSORS as f32 + 18.6;
+        let rows = SENSORS as f32 + 19.6;
         let row = ((right.h - GAP - 2.0 * 30.0) / rows).clamp(15.5, 19.5);
         let sensors = right.top(30.0 + row * SENSORS as f32);
         right.top(GAP);
@@ -583,7 +583,7 @@ impl Ui {
         let toggles = [
             (Toggle::Startup, "Launch at startup"), (Toggle::Minimized, "Start minimised"), (Toggle::CloseToTray, "Close to tray"),
             (Toggle::OnTop, "Always on top"), (Toggle::Hotkeys, "Global hotkeys"), (Toggle::Lid, "Firmware control while lid is closed"),
-            (Toggle::DualFan, "Second fan"), (Toggle::ExtSensors, "Extended sensors (9–12)"), (Toggle::TrayFan, "Tray colour by fan speed"),
+            (Toggle::Steady, "Steady fan"), (Toggle::DualFan, "Second fan"), (Toggle::ExtSensors, "Extended sensors (9–12)"), (Toggle::TrayFan, "Tray colour by fan speed"),
             (Toggle::Beep, "Beep on level change"), (Toggle::LogFile, "Event log to file"), (Toggle::LogCsv, "Readings to CSV"),
         ];
         let size = if wide { 13.0 } else { 11.5 };
@@ -975,6 +975,7 @@ impl Ui {
             Toggle::OnTop => &mut c.on_top,
             Toggle::Lid => &mut c.lid_firmware,
             Toggle::Hotkeys => &mut c.hotkeys,
+            Toggle::Steady => &mut c.steady,
             Toggle::DualFan => &mut c.dual_fan,
             Toggle::ExtSensors => &mut c.ext_sensors,
             Toggle::LogFile => &mut c.log_file,

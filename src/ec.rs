@@ -38,6 +38,8 @@ pub trait PortIo {
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
 pub struct Status {
     pub fan_reg: u8,
+    /// The same register for the second fan, when it was looked at.
+    pub fan2_reg: Option<u8>,
     pub rpm: [Option<u16>; 2],
     /// Raw readings; `None` where the sensor is absent.
     pub temps: [Option<i32>; SENSORS],
@@ -146,12 +148,14 @@ impl Ec {
 
     fn sample(&self, o: ReadOptions) -> Res<Status> {
         let mut s = Status::default();
-        // The second fan's speed takes writes to select it. On shared ports that is worth the risk only now and then.
-        if o.dual_fan && (!self.shared() || self.samples % 10 == 0) {
+        // The second fan's speed takes writes to select it, which disturb the controller. So look only now and then:
+        // Linux does so only on request, and on shared ports each write is a risk.
+        if o.dual_fan && self.samples % if self.shared() { 10 } else { 5 } == 0 {
             self.select(1)?;
-            let second = self.rpm();
+            let second = self.read(REG_FAN).and_then(|f| Ok((f, self.rpm()?)));
             self.select(0)?; // always leave fan 1 selected, also after a failed read
-            s.rpm[1] = second?;
+            let (reg, rpm) = second?;
+            (s.fan2_reg, s.rpm[1]) = (Some(reg), rpm);
         }
         s.fan_reg = self.read(REG_FAN)?;
         s.rpm[0] = self.rpm()?;
@@ -359,6 +363,7 @@ mod tests {
         let s = e.status(O).unwrap();
         assert_eq!(e.pairs[e.pair], ACPI);
         assert_eq!(s.fan_reg, AUTO);
+        assert_eq!(s.fan2_reg, Some(AUTO));
         assert_eq!(s.temps[0], Some(58));
         assert_eq!(s.temps[1], None);
         assert!(s.rpm[0].unwrap() > 2000 && s.rpm[1].unwrap() > s.rpm[0].unwrap());

@@ -1,9 +1,9 @@
 name: Release
 
-# Every push to main is tested, built and released as a new version. Pull requests are only tested and built.
+# Every push to main is tested, built and released as a new version. Pushes to develop and pull requests are only tested and built.
 on:
   push:
-    branches: [main]
+    branches: [main, develop]
   pull_request:
   workflow_dispatch:
 
@@ -26,7 +26,7 @@ jobs:
       - id: version
         run: echo "version=$(python3 packaging/version.py release)" | tee -a "$GITHUB_OUTPUT"
 
-  windows:
+  program:
     needs: version
     runs-on: ubuntu-24.04
     steps:
@@ -34,15 +34,50 @@ jobs:
       - name: Install tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-i686 wixl msitools python3-olefile
+          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-i686
           rustup toolchain install stable --profile minimal --target i686-pc-windows-gnu
           rustup default stable
       - run: python3 packaging/version.py ${{ needs.version.outputs.version }}
-      - name: Test and build the installer
-        run: /usr/bin/python3 packaging/build.py
+      - name: Test and build the program for Windows
+        run: python3 packaging/build.py
       - uses: actions/upload-artifact@v7
         with:
-          name: windows
+          name: program
+          path: target/i686-pc-windows-gnu/release/TPFanCtrl3.exe
+          if-no-files-found: error
+
+  # The WiX Toolset needs Windows, and here the installer can be tried out for real.
+  windows:
+    needs: [version, program]
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: program
+          path: target/i686-pc-windows-gnu/release
+      - run: python packaging/version.py ${{ needs.version.outputs.version }}
+      - name: Build the installer
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          $env:PATH += ";$HOME\.dotnet\tools"
+          python packaging/build.py msi
+          if ($LASTEXITCODE) { exit 1 }
+          wix msi validate (Get-Item dist/*.msi)
+          if ($LASTEXITCODE) { exit 1 }
+      - name: Try the installer
+        run: packaging/installer/test.ps1
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: installer-test
+          path: test-output
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-windows
           path: |
             dist/*.msi
             dist/*.zip
@@ -71,7 +106,7 @@ jobs:
         run: test "$(dist/*.AppImage --appimage-extract-and-run --version)" = "TPFanCtrl3 ${{ needs.version.outputs.version }}"
       - uses: actions/upload-artifact@v7
         with:
-          name: linux
+          name: release-linux
           path: dist/*.AppImage
           if-no-files-found: error
 
@@ -89,6 +124,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           path: dist
+          pattern: release-*
           merge-multiple: true
       # The tag holds exactly what was built. If the version had to be raised, that commit is only on the tag, not on main.
       - name: Tag

@@ -70,7 +70,7 @@ Close other fan control programs first, since two of them would fight over the f
 
 1. Download [TVicPort](https://www.entechtaiwan.com/dev/port/index.shtm) and install it with its default options.
 2. Download `TPFanCtrl3-<version>.zip` from the [latest release](https://github.com/iairu/TPFanCtrl3/releases/latest) and unpack it.
-3. Open the `.msi` and follow the wizard: notice, target folder, layout and startup options, **Install**, **Finish**.
+3. Open the `.msi` and follow the wizard: notice, options (professional or basic layout, launch at startup, desktop shortcut, folder), **Install**, **Finish**.
 
 #### Which driver
 
@@ -93,7 +93,7 @@ The installer is not code-signed, so Windows may show an "unknown publisher" war
 **Silent installation**, from an elevated prompt:
 
 ```bat
-msiexec /i TPFanCtrl3-3.3.0.msi /qn LAYOUT=pro STARTUP=1 DESKTOPSHORTCUT=1 INSTALLDIR="C:\Tools\TPFanCtrl3"
+msiexec /i TPFanCtrl3-3.4.0.msi /qn LAYOUT=pro STARTUP=1 DESKTOPSHORTCUT=1 INSTALLDIR="C:\Tools\TPFanCtrl3"
 ```
 
 | Property | Values | Default |
@@ -144,6 +144,9 @@ It needs OpenCore, Lilu and VirtualSMC, and is a separate project with its own s
 **+ New** creates a profile from any of these, from a neutral linear curve, or from a copy of the current one.
 In the chart, drag a point, double-click to add one, right-click to remove one. In the table, use the wheel, the arrow keys or type a number.
 Rise and fall margins delay a level change so that the fan does not hunt around a threshold.
+
+**Steady fan** in the settings, on by default, smooths the temperature over several seconds and keeps a level for at least 20 seconds before
+lowering it, so short processor spikes no longer make the fan speed up and down. From 85 °C on, every reading counts at once.
 
 ## Hotkeys
 
@@ -196,6 +199,7 @@ On Linux also `--do <action>`, `--allow`, `--disallow`, `--version` and `--help`
 | "Monitoring only" on Linux | Click **Allow…**, then restart if asked to. |
 | The AppImage does not start | Start it in a terminal to see why. If mounting is the problem, add `--appimage-extract-and-run`. |
 | Second fan shows nothing | Turn off *Second fan* if the laptop has only one. |
+| The fan speed goes up and down | Keep *Steady fan* on. If it still does, choose *Manual* with a fixed level for some minutes and see the event log: it notes when the firmware changes the level, or when the speed varies although the level does not. |
 | Wrong or stuck sensor | Click it in the sensor list to ignore it. |
 | Installer error 2881 | Fixed in 3.1.0; it affected the 3.0.0 installer. |
 | Something else | Turn on *Event log to file* and attach the log to an [issue](https://github.com/iairu/TPFanCtrl3/issues). |
@@ -216,17 +220,18 @@ with the drawbacks [listed above](#which-driver). Without either driver, the fir
 ```sh
 cargo test                       # logic tests
 cargo run --release -- --demo    # on Linux, with simulated hardware
-packaging/build.py --bump        # next version, then dist/TPFanCtrl3-<version>.zip with the MSI
+packaging/build.py --bump        # next version, then the program for Windows
+packaging/build.py msi           # on Windows: dist/TPFanCtrl3-<version>.zip with the installer
 packaging/appimage.py            # dist/TPFanCtrl3-<version>-x86_64.AppImage
 ```
 
-Both packages are built on Linux. The MSI needs the Rust target `i686-pc-windows-gnu`, `gcc-mingw-w64-i686`, `wixl`, `msitools`
-and the Python package `olefile`; the AppImage needs `squashfs-tools` and the libraries listed in `packaging/appimage.py`.
+The Windows program is built on Linux with the Rust target `i686-pc-windows-gnu` and `gcc-mingw-w64-i686`. Its installer, in
+`packaging/installer/`, needs Windows and the [WiX Toolset](https://github.com/wixtoolset/wix) 5.0.2; the workflow builds it and tries it out. The AppImage needs `squashfs-tools` and the libraries listed in `packaging/appimage.py`.
 The program is in `src/` (`src/win/` and `src/linux/` for each system), and `assets/render.py` draws the logo and installer art.
 
 **Releases are automatic**: every push to `main` runs [release.yml](.github/workflows/release.yml), which tests, builds both packages and
 publishes them as a new version. It uses the version in `Cargo.toml` if that is new, and otherwise raises the last number of the latest release.
-Pull requests are tested and built, but not released.
+Pushes to `develop` and pull requests are tested and built, but not released; the packages are attached to the workflow run.
 
 The C++ predecessor lives on in [TPFanCtrl2](https://github.com/Shuzhengz/TPFanCtrl2); a copy of its documentation is [kept here](docs/TPFanCtrl2.md).
 

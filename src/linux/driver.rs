@@ -110,6 +110,7 @@ impl Fan for KernelFan {
         self.level = level.unwrap_or(self.level);
         Ok(Status {
             fan_reg: self.level,
+            fan2_reg: None,
             rpm: [rpm, if o.dual_fan { self.files.second_rpm().filter(|v| *v <= 0x1FFF) } else { None }],
             temps: parse_thermal(&self.files.thermal()?, if o.ext_sensors { SENSORS } else { 8 }),
         })

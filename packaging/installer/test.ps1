@@ -1,0 +1,112 @@
+# Tries dist/*.msi out on a throwaway Windows machine: the workflow runs it. It installs and removes the program!
+# Silent: the last release, the update over it, removal. Then the wizard itself, with a picture of every page.
+$ErrorActionPreference = "Stop"
+$new = (Get-Item dist/*.msi).FullName
+$out = (New-Item -ItemType Directory -Force test-output).FullName
+$app = "${env:ProgramFiles(x86)}\TPFanCtrl3"
+$key = "HKLM:\Software\WOW6432Node\TPFanCtrl3"
+$links = "$env:PUBLIC\Desktop\TPFanCtrl3.lnk", "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\TPFanCtrl3.lnk"
+
+function Check($what, $ok) { if ($ok) { "  ok    $what" } else { "  FAILED $what"; $script:failed = $true } }
+function Installed { @(Get-ItemProperty "HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*" | Where-Object { $_.PSObject.Properties["DisplayName"] -and $_.DisplayName -eq "TPFanCtrl3" }) }
+function Task { [bool](Get-ScheduledTask | Where-Object { ($_.Actions | ForEach-Object { $_.Execute }) -like "*TPFanCtrl3*" }) }
+function Msi($name, $arguments) {
+    $t = [Diagnostics.Stopwatch]::StartNew()
+    $p = Start-Process msiexec "$arguments /qn /l*v `"$out\$name.log`"" -Wait -PassThru
+    "{0}: {1:n1} s, exit code {2}" -f $name, $t.Elapsed.TotalSeconds, $p.ExitCode
+    if ($p.ExitCode) { throw "$name failed" }
+}
+function State($version, $layout, $startup, $desktop) {
+    $i = Installed
+    Check "one entry, version $version" ($i.Count -eq 1 -and $i[0].DisplayVersion -eq $version)
+    Check "files" ((Get-ChildItem $app).Count -eq 5)
+    $k = Get-ItemProperty $key
+    Check "layout $layout, startup $startup, desktop $desktop" ($k.Layout -eq $layout -and $k.Startup -eq $startup -and $k.Desktop -eq $desktop)
+    Check "startup task" ((Task) -eq ($startup -eq "1"))
+    Check "desktop shortcut" ((Test-Path $links[0]) -eq ($desktop -eq "1"))
+    Check "start menu" (Test-Path $links[1])
+}
+function Gone {
+    Check "removed" ((Installed).Count -eq 0 -and -not (Test-Path $app) -and -not (Test-Path $key) -and -not (Task) -and -not (Test-Path $links[0]) -and -not (Test-Path $links[1]))
+}
+
+$version = [regex]::Match($new, "(\d+\.\d+\.\d+)\.msi$").Groups[1].Value
+gh release download --pattern "*.zip" --dir old
+if ($LASTEXITCODE) { throw "no older release" }
+Expand-Archive old/*.zip old
+$old = (Get-Item old/*.msi).FullName
+$oldVersion = [regex]::Match($old, "(\d+\.\d+\.\d+)\.msi$").Groups[1].Value
+
+Msi "old-install" "/i `"$old`" LAYOUT=basic STARTUP=1 DESKTOPSHORTCUT=1"
+State $oldVersion "basic" "1" "1"
+Msi "update" "/i `"$new`""
+State $version "basic" "1" "1"
+Msi "remove" "/x `"$new`""
+Gone
+Msi "old-again" "/i `"$old`""
+Msi "old-remove" "/x `"$old`""
+Msi "install" "/i `"$new`" STARTUP=0"
+State $version "pro" "0" "0"
+Msi "remove-2" "/x `"$new`""
+Gone
+
+# The wizard.
+Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+Add-Type @"
+using System; using System.Text; using System.Collections.Generic; using System.Runtime.InteropServices;
+public static class W {
+    public delegate bool Each(IntPtr h, IntPtr p);
+    [DllImport("user32")] static extern bool EnumWindows(Each f, IntPtr p);
+    [DllImport("user32")] static extern bool EnumChildWindows(IntPtr h, Each f, IntPtr p);
+    [DllImport("user32", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+    [DllImport("user32", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+    [DllImport("user32")] public static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32")] public static extern bool IsWindowEnabled(IntPtr h);
+    [DllImport("user32")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+    [DllImport("user32")] public static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32")] public static extern bool GetWindowRect(IntPtr h, out Rect r);
+    public struct Rect { public int L, T, R, B; }
+    public static string Text(IntPtr h) { var s = new StringBuilder(500); GetWindowText(h, s, 500); return s.ToString(); }
+    public static string Class(IntPtr h) { var s = new StringBuilder(99); GetClassName(h, s, 99); return s.ToString(); }
+    public static List<IntPtr> Dialogs() { var l = new List<IntPtr>(); EnumWindows((h, p) => { if (IsWindowVisible(h) && Class(h).StartsWith("MsiDialog")) l.Add(h); return true; }, IntPtr.Zero); return l; }
+    public static List<IntPtr> Children(IntPtr d) { var l = new List<IntPtr>(); EnumChildWindows(d, (h, p) => { if (IsWindowVisible(h)) l.Add(h); return true; }, IntPtr.Zero); return l; }
+}
+"@
+function Find($text, $seconds = 60) {
+    for ($i = 0; $i -lt $seconds * 10; $i++) {
+        foreach ($d in [W]::Dialogs()) { foreach ($c in [W]::Children($d)) { if ([W]::Text($c).Replace("&", "") -like $text -and [W]::IsWindowEnabled($c)) { return @($d, $c) } } }
+        Start-Sleep -Milliseconds 100
+    }
+    Shot "missing"
+    throw "The wizard shows no '$text'"
+}
+function Click($text) { $f = Find $text; [void][W]::PostMessage($f[1], 0xF5, 0, 0); Start-Sleep -Milliseconds 400 }
+function Shot($name) {
+    $d = [W]::Dialogs() | Select-Object -First 1
+    if (-not $d) { $s = [Windows.Forms.SystemInformation]::VirtualScreen; $x, $y, $w, $h = $s.X, $s.Y, $s.Width, $s.Height }
+    else { [void][W]::SetForegroundWindow($d); Start-Sleep -Milliseconds 500; $r = New-Object W+Rect; [void][W]::GetWindowRect($d, [ref]$r); $x, $y, $w, $h = $r.L, $r.T, ($r.R - $r.L), ($r.B - $r.T) }
+    $b = New-Object Drawing.Bitmap $w, $h
+    [Drawing.Graphics]::FromImage($b).CopyFromScreen($x, $y, 0, 0, $b.Size)
+    $b.Save("$out\$name.png")
+}
+"wizard"
+$p = Start-Process msiexec "/i `"$new`" /l*v `"$out\wizard.log`"" -PassThru
+[void](Find "Next >"); Shot "1-welcome"; Click "Next >"
+[void](Find "I understand and accept"); Shot "2-notice"
+Click "I understand and accept"; Click "Next >"
+[void](Find "Install"); Shot "3-options"
+Click "Basic: larger, several pages"; Click "Launch at startup*"; Click "Create a desktop shortcut"; Shot "4-options-changed"
+$t = [Diagnostics.Stopwatch]::StartNew()
+Click "Install"; [void](Find "Finish"); "from Install to Finish: {0:n1} s" -f $t.Elapsed.TotalSeconds
+Shot "5-finish"; Click "Finish"
+$p.WaitForExit(20000) | Out-Null
+State $version "basic" "0" "1"
+Start-Sleep 4
+Check "program was launched" ([bool](Get-Process TPFanCtrl3 -ErrorAction SilentlyContinue))
+$p = Start-Process msiexec "/i `"$new`"" -PassThru
+[void](Find "Remove"); Shot "6-maintenance"; Click "Remove"
+[void](Find "Finish"); Shot "7-removed"; Click "Finish"
+$p.WaitForExit(20000) | Out-Null
+Gone
+Check "program was closed" (-not (Get-Process TPFanCtrl3 -ErrorAction SilentlyContinue))
+if ($failed) { exit 1 }

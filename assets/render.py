@@ -7,7 +7,7 @@ import math, os
 from PIL import Image, ImageDraw, ImageFont
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-OUT = os.path.join(HERE, "..", "packaging", "art")
+OUT = os.path.join(HERE, "..", "packaging", "installer", "art")
 BLACK, DARK, EDGE, SILVER, DIM, RED = (12, 13, 14), (23, 24, 26), (58, 61, 66), (195, 199, 204), (120, 124, 131), (217, 43, 43)
 FONT = "/usr/share/fonts/truetype/open-sans/OpenSans-%s.ttf"
 
