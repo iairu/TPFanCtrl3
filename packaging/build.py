@@ -18,6 +18,15 @@ TARGET = "i686-pc-windows-gnu"  # 32-bit: TVicPort.dll only loads into 32-bit pr
 EXE = f"target/{TARGET}/release/TPFanCtrl3.exe"
 
 
+# Checks that do not fit, on purpose:
+SUPPRESSED = [
+    "ICE20",  # no wizard for administrative installations, and Windows' own box for files in use
+    "ICE34",  # LAYOUT gets its default while running, to tell a choice on the command line from none
+    "ICE38", "ICE43", "ICE57",  # the shortcuts are for all users
+    "ICE61",  # a rebuild of the same version replaces the installed one
+]
+
+
 def run(*cmd):
     print("+", " ".join(cmd), flush=True)
     subprocess.run(cmd, check=True)
@@ -34,6 +43,7 @@ def msi():
     os.makedirs("dist", exist_ok=True)
     run("wix", "build", "-arch", "x86", "-pdbtype", "none", "-d", f"Version={version.current()}", "-d", f"Exe={EXE}",
         "-o", f"{name}.msi", "packaging/installer/Package.wxs", "packaging/installer/Wizard.wxs")
+    run("wix", "msi", "validate", *(a for i in SUPPRESSED for a in ("-sice", i)), f"{name}.msi")
     with zipfile.ZipFile(f"{name}.zip", "w", zipfile.ZIP_DEFLATED) as z:
         z.write(f"{name}.msi", os.path.basename(f"{name}.msi"))
     print(f"{name}.zip")

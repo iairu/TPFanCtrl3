@@ -178,7 +178,7 @@
       </Dialog>
       <!-- Windows Installer prescribes these control names and lines the buttons up itself. -->
       <Dialog Id="ErrorDlg" Width="270" Height="105" Title="$(Setup)" ErrorDialog="yes">
-        <Control Id="ErrorText" Type="Text" X="20" Y="15" Width="230" Height="55" NoPrefix="yes" Text="Information text" />
+        <Control Id="ErrorText" Type="Text" X="20" Y="15" Width="230" Height="55" NoPrefix="yes" TabSkip="no" Text="Information text" />
         <Control Id="A" Type="PushButton" X="100" Y="80" Width="56" Height="17" Text="Abort"><Publish Event="EndDialog" Value="ErrorAbort" /></Control>
         <Control Id="C" Type="PushButton" X="100" Y="80" Width="56" Height="17" Text="Cancel"><Publish Event="EndDialog" Value="ErrorCancel" /></Control>
         <Control Id="I" Type="PushButton" X="100" Y="80" Width="56" Height="17" Text="Ignore"><Publish Event="EndDialog" Value="ErrorIgnore" /></Control>

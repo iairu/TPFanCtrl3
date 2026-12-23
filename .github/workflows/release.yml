@@ -69,8 +69,6 @@ jobs:
           $env:PATH += ";$HOME\.dotnet\tools"
           python packaging/build.py msi
           if ($LASTEXITCODE) { exit 1 }
-          wix msi validate (Get-Item dist/*.msi)
-          if ($LASTEXITCODE) { exit 1 }
       - name: Try the installer
         run: packaging/installer/test.ps1
         env:
