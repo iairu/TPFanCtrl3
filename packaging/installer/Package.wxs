@@ -6,14 +6,18 @@
            Scope="perMachine" InstallerVersion="500" Compressed="yes">
     <SummaryInformation Description="TPFanCtrl3 $(Version)" Manufacturer="TPFanCtrl3" />
     <!-- A rebuild of the same version replaces the installed one too, instead of sitting beside it. -->
-    <MajorUpgrade DowngradeErrorMessage="A newer version of TPFanCtrl3 is already installed." AllowSameVersionUpgrades="yes" />
+    <!-- The old version goes after the new files are in place. The components are the same, so its removal has nothing left to
+         do and nothing to look for in use, which is what makes the removal of 3.4.0 and older slow. -->
+    <MajorUpgrade DowngradeErrorMessage="A newer version of TPFanCtrl3 is already installed." AllowSameVersionUpgrades="yes" Schedule="afterInstallExecute" />
+    <Property Id="REINSTALLMODE" Value="amus" />
     <MediaTemplate EmbedCab="yes" />
 
     <!-- No system restore point (1), simple disk space check (2), fewer progress messages (4). The restore point alone
          can take far longer than copying these few files. -->
     <Property Id="MSIFASTINSTALL" Value="7" />
-    <!-- The program quits by itself when asked (see QuitApp), so there is no need to search for files in use. -->
-    <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable" />
+    <!-- Never set MSIRESTARTMANAGERCONTROL to Disable: Windows then looks for files in use by going through all processes,
+         which took 30 seconds with 450 of them, and shows "Validating install" meanwhile. -->
+    <Property Id="MSIDISABLERMRESTART" Value="1" />
 
     <Icon Id="App.ico" SourceFile="assets/app.ico" />
     <Property Id="ARPPRODUCTICON" Value="App.ico" />
@@ -82,8 +86,9 @@
     <!-- Through Explorer: the wizard is not elevated and cannot start an elevated program directly. -->
     <CustomAction Id="LaunchApp" Directory="INSTALLDIR" ExeCommand="&quot;[WindowsFolder]explorer.exe&quot; &quot;[INSTALLDIR]TPFanCtrl3.exe&quot;" Return="asyncNoWait" />
     <InstallExecuteSequence>
-      <Custom Action="QuitApp" After="InstallInitialize" Condition="Installed" />
+      <Custom Action="QuitApp" After="InstallInitialize" Condition="Installed OR WIX_UPGRADE_DETECTED" />
       <Custom Action="RemoveStartup" After="QuitApp" Condition="REMOVE = &quot;ALL&quot;" />
+      <!-- After RemoveExistingProducts, since the old version takes its startup task along. -->
       <Custom Action="InstallStartup" Before="InstallFinalize" Condition="STARTUP = &quot;1&quot; AND NOT REMOVE" />
     </InstallExecuteSequence>
 

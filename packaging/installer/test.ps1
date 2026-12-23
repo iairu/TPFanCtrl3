@@ -50,6 +50,18 @@ State $version "pro" "0" "0"
 Msi "remove-2" "/x `"$new`""
 Gone
 
+# Another folder, and a silent update while the program runs.
+Msi "old-running" "/i `"$old`""
+Start-Process "$app\TPFanCtrl3.exe"; Start-Sleep 4
+Msi "update-moved" "/i `"$new`" INSTALLDIR=`"$env:SystemDrive\Moved`""
+Check "old folder is gone" (-not (Test-Path $app))
+$app = "$env:SystemDrive\Moved"
+State $version "pro" "1" "0"
+Check "program was closed" (-not (Get-Process TPFanCtrl3 -ErrorAction SilentlyContinue))
+Msi "remove-moved" "/x `"$new`""
+Gone
+$app = "${env:ProgramFiles(x86)}\TPFanCtrl3"
+
 # The wizard.
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type @"
@@ -135,19 +147,22 @@ function Validating($log) {
     if (-not $to) { $to = & $time "Doing action: RemoveExistingProducts" }
     ($to - $from).TotalSeconds
 }
-foreach ($rm in "Disable", "0") {
-    Msi "old-running-$rm" "/i `"$old`""
+foreach ($from in "3.3.0", "last") {  # 3.3.0 has another toolset and still disables the restart manager
+    if ($from -eq "last") { $msi = $old } else { gh release download "v$from" --pattern "*.msi" --dir $from; $msi = (Get-Item "$from/*.msi").FullName }
+    Msi "old-$from" "/i `"$msi`" DESKTOPSHORTCUT=1"
     Start-Process "$app\TPFanCtrl3.exe"; Start-Sleep 5
-    $p = Start-Process msiexec "/i `"$new`" MSIRESTARTMANAGERCONTROL=$rm /l*v `"$out\wizard-update-$rm.log`"" -PassThru
-    Click "Next >"; Click "I understand and accept"; Click "Next >"; $t = [Diagnostics.Stopwatch]::StartNew(); Click "Install"
-    Finish "8-updated-$rm"; "  from Install to Finish: {0:n1} s" -f $t.Elapsed.TotalSeconds
+    $p = Start-Process msiexec "/i `"$new`" /l*v `"$out\wizard-from-$from.log`"" -PassThru
+    Click "Next >"; Click "I understand and accept"; Click "Next >"; Click "Create a desktop shortcut"
+    $t = [Diagnostics.Stopwatch]::StartNew(); Click "Install"
+    Finish "8-from-$from"; $s = $t.Elapsed.TotalSeconds
+    Check ("from Install to Finish: {0:n1} s, validating {1:n1} s" -f $s, (Validating "$out\wizard-from-$from.log")) ($s -lt 12)
     Click "Finish"
     $p.WaitForExit(20000) | Out-Null
     State $version "pro" "1" "0"
-    "  validating with ${rm}: {0:n1} s" -f (Validating "$out\wizard-update-$rm.log")
-    Get-Process TPFanCtrl3 -ErrorAction SilentlyContinue | ForEach-Object { "  running afterwards: $($_.Id)" }
-    Msi "remove-$rm" "/x `"$new`""
+    Check "new program" ((Get-Item "$app\TPFanCtrl3.exe").VersionInfo.FileVersion -like "$version*")
+    Msi "remove-from-$from" "/x `"$new`""
     Gone
+    Check "program was closed" (-not (Get-Process TPFanCtrl3 -ErrorAction SilentlyContinue))
 }
 $others | Stop-Process -ErrorAction SilentlyContinue
 if ($failed) { exit 1 }
