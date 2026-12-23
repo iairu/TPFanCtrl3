@@ -121,12 +121,33 @@ $p.WaitForExit(20000) | Out-Null
 Gone
 Check "program was closed" (-not (Get-Process TPFanCtrl3 -ErrorAction SilentlyContinue))
 
-"wizard, update while the program is running"
-Msi "old-running" "/i `"$old`""
-Start-Process "$app\TPFanCtrl3.exe"; Start-Sleep 4
-$p = Start-Process msiexec "/i `"$new`" /l*v `"$out\wizard-update.log`"" -PassThru
-Click "Next >"; Click "I understand and accept"; Click "Next >"; Click "Install"
-Finish "8-updated"; Click "Finish"
-$p.WaitForExit(20000) | Out-Null
-State $version "pro" "1" "0"
+"wizard, update while the program and many others are running"
+# Windows looks for files in use by going through all processes, which takes its time on a computer in daily use.
+$others = 1..150 | ForEach-Object { Start-Process powershell "-NoProfile -Command Add-Type -AssemblyName System.Windows.Forms; Start-Sleep 600" -WindowStyle Hidden -PassThru }
+Start-Sleep 25
+"  {0} processes" -f (Get-Process).Count
+# How long the step "Validating install" took, without the time for answering the question.
+function Validating($log) {
+    $time = { param($pattern) $m = [regex]::Match($text, "\[(\d+:\d+:\d+):(\d+)\]: $pattern"); if ($m.Success) { [timespan]::Parse($m.Groups[1].Value + "." + $m.Groups[2].Value) } }
+    $text = Get-Content $log -Raw
+    $from = & $time "Doing action: InstallValidate"
+    $to = & $time "\d+ application\(s\) had been reported"
+    if (-not $to) { $to = & $time "Doing action: RemoveExistingProducts" }
+    ($to - $from).TotalSeconds
+}
+foreach ($rm in "Disable", "0") {
+    Msi "old-running-$rm" "/i `"$old`""
+    Start-Process "$app\TPFanCtrl3.exe"; Start-Sleep 5
+    $p = Start-Process msiexec "/i `"$new`" MSIRESTARTMANAGERCONTROL=$rm /l*v `"$out\wizard-update-$rm.log`"" -PassThru
+    Click "Next >"; Click "I understand and accept"; Click "Next >"; $t = [Diagnostics.Stopwatch]::StartNew(); Click "Install"
+    Finish "8-updated-$rm"; "  from Install to Finish: {0:n1} s" -f $t.Elapsed.TotalSeconds
+    Click "Finish"
+    $p.WaitForExit(20000) | Out-Null
+    State $version "pro" "1" "0"
+    "  validating with ${rm}: {0:n1} s" -f (Validating "$out\wizard-update-$rm.log")
+    Get-Process TPFanCtrl3 -ErrorAction SilentlyContinue | ForEach-Object { "  running afterwards: $($_.Id)" }
+    Msi "remove-$rm" "/x `"$new`""
+    Gone
+}
+$others | Stop-Process -ErrorAction SilentlyContinue
 if ($failed) { exit 1 }
